@@ -16,6 +16,18 @@ export function normalizePurchaseSerial(raw) {
   return trimmed
 }
 
+/**
+ * Client-side match for a live duplicate. Same rules as save:
+ * canonical serial, ignore this row when editing, do not look at payment_status
+ * (Pending counts). Callers must already exclude is_deleted rows.
+ */
+export function isLiveDuplicateSerial(row, serial, excludeId) {
+  const canonical = normalizePurchaseSerial(serial)
+  if (!row || !canonical) return false
+  if (excludeId && row.id === excludeId) return false
+  return normalizePurchaseSerial(row.serial_no) === canonical
+}
+
 /** Postgres unique_violation on the per-plant live-serial index. */
 export function isPurchaseSerialUniqueViolation(error) {
   if (!error) return false

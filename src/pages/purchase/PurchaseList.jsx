@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Loader2, Filter, ChevronDown, ChevronRight } from 'lucide-react'
 import PageHeader from '../../components/PageHeader'
@@ -22,6 +22,7 @@ export default function PurchaseList() {
   // Persist filter tab in URL
   const filterTab = searchParams.get('tab') || 'month'
   function setFilterTab(tab) {
+    setLoading(true)
     setSearchParams({ tab }, { replace: true })
   }
 
@@ -36,6 +37,8 @@ export default function PurchaseList() {
   const [rmTypes, setRmTypes] = useState([])
   const [serialInput, setSerialInput] = useState('')
   const [serialQuery, setSerialQuery] = useState('')
+  const [serialLoading, setSerialLoading] = useState(false)
+  const fetchGen = useRef(0)
 
   useEffect(() => {
     const t = setTimeout(() => setSerialQuery(serialInput.trim()), 300)
@@ -59,9 +62,11 @@ export default function PurchaseList() {
   }, [plant?.id, filterTab, filterSupplier, filterRMType, filterPaymentStatus, filterDateFrom, filterDateTo, serialQuery]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function fetchPurchases() {
+    const gen = ++fetchGen.current
     try {
       const searchingSerial = serialSearchActive(serialQuery)
-      if (!searchingSerial) setLoading(true)
+      if (searchingSerial) setSerialLoading(true)
+      else setLoading(true)
       const dateFilter = getDateFilter(filterTab)
       const dateStart = filterTab === 'all' && filterDateFrom ? filterDateFrom : dateFilter.start
       const dateEnd = filterTab === 'all' && filterDateTo ? filterDateTo : dateFilter.end
@@ -103,16 +108,21 @@ export default function PurchaseList() {
       if (error) throw error
       if (plotsRes.error) console.error('Failed to load plots:', plotsRes.error)
 
+      if (gen !== fetchGen.current) return
       const plotsById = Object.fromEntries((plotsRes.data || []).map(p => [p.id, p]))
       groupPurchasesByDate((data || []).map(p => ({
         ...p,
         storage_plots: plotsById[p.plot_id] || null,
       })), { expandAll: searchingSerial })
     } catch (err) {
+      if (gen !== fetchGen.current) return
       console.error('Error fetching purchases:', err)
       showToast('Failed to load purchases', 'error')
     } finally {
-      setLoading(false)
+      if (gen === fetchGen.current) {
+        setLoading(false)
+        setSerialLoading(false)
+      }
     }
   }
 
@@ -191,6 +201,9 @@ export default function PurchaseList() {
   const dateKeys = Object.keys(groupedPurchases).sort((a, b) => new Date(b) - new Date(a))
   const hasActiveFilters = filterSupplier || filterRMType || filterPaymentStatus || filterDateFrom || filterDateTo
   const searchingSerial = serialSearchActive(serialInput)
+  const serialPending = searchingSerial && (serialInput.trim() !== serialQuery || serialLoading)
+  const showSearching = serialPending
+  const showSpinner = loading && dateKeys.length === 0 && !searchingSerial
 
   return (
     <div style={{ minHeight: '100%', background: '#fefae0' }}>
@@ -288,7 +301,13 @@ export default function PurchaseList() {
 
       {/* Scrollable Content */}
       <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px' }}>
-        {loading ? (
+        {showSearching ? (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '48px 0', textAlign: 'center' }}>
+            <Loader2 size={28} style={{ color: '#2d6a4f', animation: 'spin 1s linear infinite', marginBottom: 10 }} />
+            <p style={{ color: '#595c4a', fontWeight: 600, fontSize: 14 }}>Searching…</p>
+            <p style={{ color: '#b5b8a8', fontSize: 12, marginTop: 4 }}>Looking across all dates</p>
+          </div>
+        ) : showSpinner ? (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '48px 0' }}>
             <Loader2 size={32} style={{ color: '#2d6a4f', animation: 'spin 1s linear infinite' }} />
           </div>

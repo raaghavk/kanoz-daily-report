@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { normalizePurchaseSerial, isPurchaseSerialUniqueViolation } from '../purchaseSerial'
+import { normalizePurchaseSerial, isPurchaseSerialUniqueViolation, isLiveDuplicateSerial } from '../purchaseSerial'
 
 describe('normalizePurchaseSerial', () => {
   it('returns empty for nullish or blank input', () => {
@@ -28,6 +28,23 @@ describe('normalizePurchaseSerial', () => {
 
   it('coerces numbers to canonical digit strings', () => {
     expect(normalizePurchaseSerial(25194)).toBe('25194')
+  })
+})
+
+describe('isLiveDuplicateSerial', () => {
+  const pending = { id: 'a', serial_no: '6353', payment_status: 'Pending' }
+
+  it('matches a pending live row (payment status is not part of uniqueness)', () => {
+    expect(isLiveDuplicateSerial(pending, '6353')).toBe(true)
+    expect(isLiveDuplicateSerial(pending, '06353')).toBe(true)
+  })
+
+  it('skips the row being edited', () => {
+    expect(isLiveDuplicateSerial(pending, '6353', 'a')).toBe(false)
+  })
+
+  it('does not match a different serial', () => {
+    expect(isLiveDuplicateSerial(pending, '6354')).toBe(false)
   })
 })
 

@@ -87,6 +87,8 @@ describe('PurchaseList serial search', () => {
     purchaseCalls.length = 0
     fireEvent.change(input, { target: { value: '6353' } })
     expect(screen.getByText(/ignore the date range/i)).toBeInTheDocument()
+    expect(screen.getByText(/searching/i)).toBeInTheDocument()
+    expect(screen.queryByText(/no purchases found/i)).not.toBeInTheDocument()
     expect(screen.getByRole('searchbox', { name: /search by serial number/i })).toBe(input)
 
     await act(async () => {
@@ -104,5 +106,17 @@ describe('PurchaseList serial search', () => {
     expect(screen.getByRole('searchbox', { name: /search by serial number/i })).toBe(input)
     expect(await screen.findByText('Ram Traders')).toBeInTheDocument()
     expect(screen.getByText(/#6353/)).toBeInTheDocument()
+  })
+
+  it('does not flash an empty list when switching to All', async () => {
+    renderList()
+    await waitFor(() => {
+      expect(purchaseCalls.some(c => c[0] === 'gte')).toBe(true)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    expect(screen.queryByText(/no purchases found/i)).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(purchaseCalls.some(c => c[0] === 'gte' && c[2] === '2024-01-01')).toBe(true)
+    })
   })
 })

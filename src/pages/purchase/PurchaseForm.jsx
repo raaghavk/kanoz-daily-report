@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useParams, useLocation } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Plus, Sparkles } from 'lucide-react'
@@ -12,7 +12,7 @@ import PhotoUpload from '../../components/PhotoUpload'
 import { sanitizeText, sanitizeNumber } from '../../lib/sanitize'
 import AddTransporterModal from '../../components/AddTransporterModal'
 import { getLocalDate } from '../../lib/dateUtils'
-import { normalizePurchaseSerial, isPurchaseSerialUniqueViolation } from '../../lib/purchaseSerial'
+import { normalizePurchaseSerial, isPurchaseSerialUniqueViolation, isLiveDuplicateSerial } from '../../lib/purchaseSerial'
 import { cascadeResyncFrom, earlierCascadePoint } from '../../lib/cascadeResync'
 import { plotLabel, plotsWithSaved } from '../../lib/plotStock'
 
@@ -33,6 +33,8 @@ export default function PurchaseForm() {
   const [newVehicleNumber, setNewVehicleNumber] = useState('')
   const [newVehicleType, setNewVehicleType] = useState('Tractor')
   const [addingVehicle, setAddingVehicle] = useState(false)
+  const [duplicateHint, setDuplicateHint] = useState(null)
+  const lastToastedSerialRef = useRef('')
 
   const [formData, setFormData] = useState({
     date: getLocalDate(),
@@ -209,6 +211,7 @@ export default function PurchaseForm() {
   }, [location.state?.prefill, rawMaterials.length, suppliers.length]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function handleFieldChange(field, value) {
+    if (field === 'serial_no') setDuplicateHint(null)
     setFormData(prev => {
       const updated = { ...prev, [field]: value }
       updateCalculatedFields(updated)
@@ -249,6 +252,9 @@ export default function PurchaseForm() {
           return updated
         })
         showToast('Fields auto-filled from photo', 'success')
+        if (result.data?.serial_no) {
+          checkDuplicateSerial(result.data.serial_no, { toast: true })
+        }
       } else {
         showToast('Could not extract data from photo', 'error')
       }
@@ -396,6 +402,7 @@ export default function PurchaseForm() {
   }
 
   function notifyDuplicateSerial(serial, dup) {
+    if (dup) setDuplicateHint({ ...dup, serial })
     const extra = dup?.date
       ? ` (${dup.supplier_name || 'purchase'} on ${dup.date})`
       : ' for this plant'
@@ -414,9 +421,27 @@ export default function PurchaseForm() {
       .select('id, date, supplier_name, serial_no')
       .eq('plant_id', plant?.id)
       .eq('is_deleted', false)
-    return (existing || []).find(row =>
-      row.id !== excludeId && normalizePurchaseSerial(row.serial_no) === serial
-    ) || null
+    return (existing || []).find(row => isLiveDuplicateSerial(row, serial, excludeId)) || null
+  }
+
+  async function checkDuplicateSerial(raw, { toast = true } = {}) {
+    const serial = normalizePurchaseSerial(raw)
+    if (!serial || !plant?.id) {
+      setDuplicateHint(null)
+      return null
+    }
+    const dup = await findLiveDuplicatePurchase(serial, id)
+    if (!dup) {
+      setDuplicateHint(null)
+      lastToastedSerialRef.current = ''
+      return null
+    }
+    setDuplicateHint({ ...dup, serial })
+    if (toast && lastToastedSerialRef.current !== serial) {
+      lastToastedSerialRef.current = serial
+      notifyDuplicateSerial(serial, dup)
+    }
+    return dup
   }
 
   async function savePurchase() {
@@ -728,12 +753,29 @@ export default function PurchaseForm() {
             onBlur={() => {
               const canonical = normalizePurchaseSerial(formData.serial_no)
               if (canonical && canonical !== formData.serial_no) handleFieldChange('serial_no', canonical)
+              checkDuplicateSerial(canonical || formData.serial_no)
             }}
             style={{ width: '100%', padding: '10px 12px', borderRadius: 12, border: '1.5px solid #e5ddd0', fontSize: 14, color: '#2c2c2c', outline: 'none', background: '#fefae0', boxSizing: 'border-box' }}
           />
-          <div style={{ fontSize: 11, color: '#8a8d7a', marginTop: 6 }}>
-            Unique per plant. Leading zeros on number-only parchis are ignored (025194 = 25194).
-          </div>
+          {duplicateHint?.id ? (
+            <button
+              type="button"
+              onClick={() => navigate(`/purchase/${duplicateHint.id}`)}
+              style={{
+                display: 'block', width: '100%', marginTop: 8, padding: '8px 10px',
+                background: '#fdecea', border: '1px solid #f5c2c0', borderRadius: 10,
+                fontSize: 12, fontWeight: 600, color: '#d32f2f', textAlign: 'left', cursor: 'pointer',
+              }}
+            >
+              Serial No {duplicateHint.serial} is already entered
+              {duplicateHint.date ? ` (${duplicateHint.supplier_name || 'purchase'} on ${duplicateHint.date})` : ''}.
+              {' '}Tap to open it.
+            </button>
+          ) : (
+            <div style={{ fontSize: 11, color: '#8a8d7a', marginTop: 6 }}>
+              Unique per plant. Leading zeros on number-only parchis are ignored (025194 = 25194).
+            </div>
+          )}
         </div>
 
         <div style={{ background: '#fff', borderRadius: 14, padding: 16, border: '1.5px solid #e5ddd0' }}>

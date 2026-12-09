@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import { showToast } from '../../components/Toast'
@@ -159,7 +159,7 @@ export default function DispatchForm() {
 
   const searchingSerial = serialSearchActive(serialQuery)
 
-  const { data: dispatches = [], isLoading: loading } = useQuery({
+  const { data: dispatches = [], isLoading, isFetching } = useQuery({
     queryKey: ['dispatches', plant?.id, filterTab, serialQuery],
     queryFn: async () => {
       const dateFilter = getDateFilter(filterTab)
@@ -183,6 +183,7 @@ export default function DispatchForm() {
       }))
     },
     enabled: !!plant?.id,
+    placeholderData: keepPreviousData,
   })
 
   // Group dispatches by date
@@ -684,7 +685,13 @@ export default function DispatchForm() {
       <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px' }}>
         {!showForm && (
           <>
-            {loading ? (
+            {serialSearchActive(serialInput) && (serialInput.trim() !== serialQuery || isFetching) ? (
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '48px 0', textAlign: 'center' }}>
+                <Loader2 size={28} style={{ color: '#2d6a4f', animation: 'spin 1s linear infinite', marginBottom: 10 }} />
+                <p style={{ color: '#595c4a', fontWeight: 600, fontSize: 14 }}>Searching…</p>
+                <p style={{ color: '#b5b8a8', fontSize: 12, marginTop: 4 }}>Looking across all dates</p>
+              </div>
+            ) : isLoading && dateKeys.length === 0 ? (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '48px 0' }}>
                 <Loader2 size={32} style={{ color: '#2d6a4f', animation: 'spin 1s linear infinite' }} />
               </div>
@@ -1118,6 +1125,27 @@ export default function DispatchForm() {
                 placeholder="Slip serial #"
                 value={form.serial_no}
                 onChange={e => updateForm('serial_no', e.target.value)}
+                onBlur={async () => {
+                  const serial = form.serial_no?.trim()
+                  if (!serial || !plant?.id) return
+                  const { data: dupDisp } = await supabase.from('vehicle_dispatches')
+                    .select('id, truck_number, date')
+                    .eq('plant_id', plant.id)
+                    .eq('is_deleted', false)
+                    .eq('serial_no', serial)
+                    .limit(1)
+                  if (dupDisp?.[0]) {
+                    const dup = dupDisp[0]
+                    showToast(
+                      `Parchi No ${serial} is already entered (truck ${dup.truck_number || '?'} on ${dup.date}). Looks like a duplicate.${dup.id ? ' Tap to open it.' : ''}`,
+                      'error',
+                      {
+                        duration: 8000,
+                        onClick: dup.id ? () => navigate(`/dispatch/${dup.id}`) : undefined,
+                      },
+                    )
+                  }
+                }}
                 style={{ width: '100%', padding: '10px 12px', borderRadius: 12, border: '1.5px solid #e5ddd0', fontSize: 14, outline: 'none' }}
               />
             </div>
