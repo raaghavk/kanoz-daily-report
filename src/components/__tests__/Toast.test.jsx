@@ -59,4 +59,51 @@ describe('ToastProvider', () => {
     })
     expect(screen.getByText('Error!')).toBeInTheDocument()
   })
+
+  it('runs onClick when a tappable toast is pressed', () => {
+    const onClick = vi.fn()
+    function ActionConsumer() {
+      const { showToast } = useToast()
+      return (
+        <button onClick={() => showToast('Serial No 6353 is already entered. Tap to open it.', 'error', { onClick, duration: 8000 })}>
+          Trigger
+        </button>
+      )
+    }
+
+    render(<ToastProvider><ActionConsumer /></ToastProvider>)
+    act(() => {
+      screen.getByText('Trigger').click()
+    })
+    expect(screen.getByRole('button', { name: /tap to open it/i })).toBeInTheDocument()
+    act(() => {
+      screen.getByRole('button', { name: /tap to open it/i }).click()
+    })
+    expect(onClick).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps a tappable toast visible past the default 2500ms', () => {
+    function ActionConsumer() {
+      const { showToast } = useToast()
+      return (
+        <button onClick={() => showToast('Tap me', 'error', { onClick: () => {}, duration: 8000 })}>
+          Trigger
+        </button>
+      )
+    }
+
+    render(<ToastProvider><ActionConsumer /></ToastProvider>)
+    act(() => {
+      screen.getByText('Trigger').click()
+    })
+    act(() => {
+      vi.advanceTimersByTime(2500)
+    })
+    expect(screen.getByText('Tap me')).toBeInTheDocument()
+    act(() => {
+      vi.advanceTimersByTime(5500)
+    })
+    expect(screen.queryByText('Tap me')).not.toBeInTheDocument()
+  })
 })
