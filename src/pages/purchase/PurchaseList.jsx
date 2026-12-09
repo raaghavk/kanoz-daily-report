@@ -1,13 +1,15 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Plus, Loader2, Filter, ChevronDown, ChevronRight } from 'lucide-react'
+import { Loader2, Filter, ChevronDown, ChevronRight } from 'lucide-react'
 import PageHeader from '../../components/PageHeader'
+import SerialSearchInput from '../../components/SerialSearchInput'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import { showToast } from '../../components/Toast'
 import { getLocalDate } from '../../lib/dateUtils'
 import { kgToMtStr } from '../../lib/units'
 import { plotLabel } from '../../lib/plotStock'
+import { applyListDateOrSerialFilter, serialSearchActive } from '../../lib/serialSearch'
 
 export default function PurchaseList() {
   const navigate = useNavigate()
@@ -32,6 +34,13 @@ export default function PurchaseList() {
   const [filterDateTo, setFilterDateTo] = useState('')
   const [suppliers, setSuppliers] = useState([])
   const [rmTypes, setRmTypes] = useState([])
+  const [serialInput, setSerialInput] = useState('')
+  const [serialQuery, setSerialQuery] = useState('')
+
+  useEffect(() => {
+    const t = setTimeout(() => setSerialQuery(serialInput.trim()), 300)
+    return () => clearTimeout(t)
+  }, [serialInput])
 
   // Load filter options
   useEffect(() => {
@@ -47,12 +56,15 @@ export default function PurchaseList() {
     if (plant?.id) {
       fetchPurchases()
     }
-  }, [plant?.id, filterTab, filterSupplier, filterRMType, filterPaymentStatus, filterDateFrom, filterDateTo]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [plant?.id, filterTab, filterSupplier, filterRMType, filterPaymentStatus, filterDateFrom, filterDateTo, serialQuery]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function fetchPurchases() {
     try {
-      setLoading(true)
+      const searchingSerial = serialSearchActive(serialQuery)
+      if (!searchingSerial) setLoading(true)
       const dateFilter = getDateFilter(filterTab)
+      const dateStart = filterTab === 'all' && filterDateFrom ? filterDateFrom : dateFilter.start
+      const dateEnd = filterTab === 'all' && filterDateTo ? filterDateTo : dateFilter.end
 
       let query = supabase
         .from('raw_material_purchases')
@@ -63,21 +75,14 @@ export default function PurchaseList() {
         `)
         .eq('plant_id', plant?.id)
         .eq('is_deleted', false)
-        .order('date', { ascending: false })
 
-      // Apply date filter
-      if (filterTab === 'all' && filterDateFrom) {
-        query = query.gte('date', filterDateFrom)
-      } else {
-        query = query.gte('date', dateFilter.start)
-      }
-      if (filterTab === 'all' && filterDateTo) {
-        query = query.lte('date', filterDateTo)
-      } else {
-        query = query.lte('date', dateFilter.end)
-      }
+      query = applyListDateOrSerialFilter(query, {
+        serial: serialQuery,
+        dateStart,
+        dateEnd,
+      })
 
-      // Apply supplier/RM type/payment filters for 'all' tab
+      // Apply supplier/RM type/payment filters for 'all' tab (date already handled above)
       if (filterTab === 'all' && filterSupplier) {
         query = query.eq('supplier_id', filterSupplier)
       }
@@ -87,6 +92,9 @@ export default function PurchaseList() {
       if (filterTab === 'all' && filterPaymentStatus) {
         query = query.eq('payment_status', filterPaymentStatus)
       }
+
+      query = query.order('date', { ascending: false })
+      if (searchingSerial) query = query.limit(100)
 
       const [{ data, error }, plotsRes] = await Promise.all([
         query,
@@ -99,7 +107,7 @@ export default function PurchaseList() {
       groupPurchasesByDate((data || []).map(p => ({
         ...p,
         storage_plots: plotsById[p.plot_id] || null,
-      })))
+      })), { expandAll: searchingSerial })
     } catch (err) {
       console.error('Error fetching purchases:', err)
       showToast('Failed to load purchases', 'error')
@@ -137,7 +145,7 @@ export default function PurchaseList() {
     }
   }
 
-  function groupPurchasesByDate(data) {
+  function groupPurchasesByDate(data, { expandAll = false } = {}) {
     const grouped = {}
     data.forEach(purchase => {
       const date = purchase.date || ''
@@ -146,11 +154,11 @@ export default function PurchaseList() {
     })
     setGroupedPurchases(grouped)
 
-    // Collapse all dates except the most recent one
+    // Collapse all dates except the most recent one (keep matches visible during serial search)
     const sortedDates = Object.keys(grouped).sort((a, b) => new Date(b) - new Date(a))
     const collapsed = {}
     sortedDates.forEach((date, idx) => {
-      if (idx > 0) collapsed[date] = true
+      if (!expandAll && idx > 0) collapsed[date] = true
     })
     setCollapsedDates(collapsed)
   }
@@ -182,12 +190,19 @@ export default function PurchaseList() {
 
   const dateKeys = Object.keys(groupedPurchases).sort((a, b) => new Date(b) - new Date(a))
   const hasActiveFilters = filterSupplier || filterRMType || filterPaymentStatus || filterDateFrom || filterDateTo
+  const searchingSerial = serialSearchActive(serialInput)
 
   return (
     <div style={{ minHeight: '100%', background: '#fefae0' }}>
       {/* Sticky Header + Tabs */}
       <div style={{ position: 'sticky', top: 0, zIndex: 10 }}>
         <PageHeader title="RM Purchase" subtitle="Raw Material Purchases" backTo="/" />
+
+        <SerialSearchInput
+          value={serialInput}
+          onChange={setSerialInput}
+          placeholder="Search serial no (all dates)…"
+        />
 
         {/* Filter Tabs */}
         <div style={{
@@ -280,8 +295,14 @@ export default function PurchaseList() {
         ) : dateKeys.length === 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '48px 0', textAlign: 'center' }}>
             <div style={{ fontSize: 32, marginBottom: 8 }}>📋</div>
-            <p style={{ color: '#595c4a', fontWeight: 500 }}>No purchases found</p>
-            <p style={{ color: '#b5b8a8', fontSize: 13, marginTop: 4 }}>Start by adding your first raw material purchase</p>
+            <p style={{ color: '#595c4a', fontWeight: 500 }}>
+              {searchingSerial ? `No purchases with serial ${serialInput.trim()}` : 'No purchases found'}
+            </p>
+            <p style={{ color: '#b5b8a8', fontSize: 13, marginTop: 4 }}>
+              {searchingSerial
+                ? 'This looks across all dates. Clear the search to use Today / Week / Month again.'
+                : 'Start by adding your first raw material purchase'}
+            </p>
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -336,6 +357,7 @@ export default function PurchaseList() {
                             </div>
                             <div style={{ fontSize: 10, color: '#8a8d7a', marginTop: 1 }}>
                               {[
+                                purchase.serial_no ? `#${purchase.serial_no}` : null,
                                 purchase.raw_material_types?.name || 'N/A',
                                 `${Math.round(purchase.quantity_kg || 0).toLocaleString('en-IN')} kg (${kgToMtStr(purchase.quantity_kg)} MT)`,
                                 plotLabel(purchase.storage_plots),

@@ -395,6 +395,30 @@ export default function PurchaseForm() {
     } catch { showToast('Failed to remove vehicle', 'error') }
   }
 
+  function notifyDuplicateSerial(serial, dup) {
+    const extra = dup?.date
+      ? ` (${dup.supplier_name || 'purchase'} on ${dup.date})`
+      : ' for this plant'
+    showToast(
+      `Serial No ${serial} is already entered${extra}. This looks like a duplicate.${dup?.id ? ' Tap to open it.' : ''}`,
+      'error',
+      {
+        duration: 8000,
+        onClick: dup?.id ? () => navigate(`/purchase/${dup.id}`) : undefined,
+      },
+    )
+  }
+
+  async function findLiveDuplicatePurchase(serial, excludeId) {
+    const { data: existing } = await supabase.from('raw_material_purchases')
+      .select('id, date, supplier_name, serial_no')
+      .eq('plant_id', plant?.id)
+      .eq('is_deleted', false)
+    return (existing || []).find(row =>
+      row.id !== excludeId && normalizePurchaseSerial(row.serial_no) === serial
+    ) || null
+  }
+
   async function savePurchase() {
     if (saving) return
     try {
@@ -404,16 +428,11 @@ export default function PurchaseForm() {
         return
       }
       // Unique per plant on the canonical serial (leading zeros stripped for digit-only values).
+      // Ignore soft-deleted rows (same rule as draft PR #81).
       {
-        const { data: existing } = await supabase.from('raw_material_purchases')
-          .select('id, date, supplier_name, serial_no')
-          .eq('plant_id', plant?.id)
-          .eq('is_deleted', false)
-        const dup = (existing || []).find(row =>
-          row.id !== id && normalizePurchaseSerial(row.serial_no) === serial
-        )
+        const dup = await findLiveDuplicatePurchase(serial, id)
         if (dup) {
-          showToast(`Serial No ${serial} is already entered (${dup.supplier_name || 'purchase'} on ${dup.date}). This looks like a duplicate.`, 'error')
+          notifyDuplicateSerial(serial, dup)
           return
         }
       }
@@ -510,7 +529,7 @@ export default function PurchaseForm() {
 
         if (error) {
           if (isPurchaseSerialUniqueViolation(error)) {
-            showToast(`Serial No ${serial} is already entered for this plant. This looks like a duplicate.`, 'error')
+            notifyDuplicateSerial(serial, await findLiveDuplicatePurchase(serial, id))
             return
           }
           throw error
@@ -522,7 +541,7 @@ export default function PurchaseForm() {
 
         if (error) {
           if (isPurchaseSerialUniqueViolation(error)) {
-            showToast(`Serial No ${serial} is already entered for this plant. This looks like a duplicate.`, 'error')
+            notifyDuplicateSerial(serial, await findLiveDuplicatePurchase(serial, id))
             return
           }
           throw error
@@ -575,7 +594,8 @@ export default function PurchaseForm() {
     } catch (err) {
       console.error('Error saving purchase:', err)
       if (isPurchaseSerialUniqueViolation(err)) {
-        showToast(`Serial No ${normalizePurchaseSerial(formData.serial_no) || formData.serial_no} is already entered for this plant.`, 'error')
+        const serial = normalizePurchaseSerial(formData.serial_no) || formData.serial_no
+        notifyDuplicateSerial(serial, await findLiveDuplicatePurchase(serial, id))
       } else {
         showToast('Failed to save purchase', 'error')
       }

@@ -9,11 +9,13 @@ import Modal from '../../components/Modal'
 import PhotoUpload from '../../components/PhotoUpload'
 import { Truck, Phone, Plus, X, ChevronDown, ChevronRight, Loader2, Sparkles } from 'lucide-react'
 import PageHeader from '../../components/PageHeader'
+import SerialSearchInput from '../../components/SerialSearchInput'
 import { sanitizeText, sanitizeNumber } from '../../lib/sanitize'
 import AddTransporterModal from '../../components/AddTransporterModal'
 import { getLocalDate } from '../../lib/dateUtils'
 import { SHIFT_STEP } from '../../lib/shiftWizardSteps'
 import { kattaParchiToDispatchUpdates } from '../../lib/dispatchOcr'
+import { applyListDateOrSerialFilter, serialSearchActive } from '../../lib/serialSearch'
 
 const DISPATCH_DRAFT_KEY = 'kanoz_dispatch_draft'
 const DISPATCH_DRAFT_MAX_AGE = 6 * 60 * 60 * 1000 // 6 hours
@@ -36,6 +38,13 @@ export default function DispatchForm() {
 
   // Collapsible date groups
   const [collapsedDates, setCollapsedDates] = useState({})
+  const [serialInput, setSerialInput] = useState('')
+  const [serialQuery, setSerialQuery] = useState('')
+
+  useEffect(() => {
+    const t = setTimeout(() => setSerialQuery(serialInput.trim()), 300)
+    return () => clearTimeout(t)
+  }, [serialInput])
 
   // Form state — open directly if navigated from "New Dispatch"
   const [showForm, setShowForm] = useState(openFormDirectly)
@@ -148,19 +157,25 @@ export default function DispatchForm() {
     }
   }
 
+  const searchingSerial = serialSearchActive(serialQuery)
+
   const { data: dispatches = [], isLoading: loading } = useQuery({
-    queryKey: ['dispatches', plant?.id, filterTab],
+    queryKey: ['dispatches', plant?.id, filterTab, serialQuery],
     queryFn: async () => {
       const dateFilter = getDateFilter(filterTab)
-      const { data } = await supabase
+      let query = supabase
         .from('vehicle_dispatches')
         .select(`*, dispatch_pellets(*), customers(name)`)
         .eq('plant_id', plant.id)
         .eq('is_deleted', false)
-        .gte('date', dateFilter.start)
-        .lte('date', dateFilter.end)
-        .order('date', { ascending: false })
-        .order('created_at', { ascending: false })
+      query = applyListDateOrSerialFilter(query, {
+        serial: serialQuery,
+        dateStart: dateFilter.start,
+        dateEnd: dateFilter.end,
+      })
+      query = query.order('date', { ascending: false }).order('created_at', { ascending: false })
+      if (serialSearchActive(serialQuery)) query = query.limit(100)
+      const { data } = await query
 
       return (data || []).map(d => ({
         ...d,
@@ -179,8 +194,12 @@ export default function DispatchForm() {
   })
   const dateKeys = Object.keys(groupedDispatches).sort((a, b) => new Date(b) - new Date(a))
 
-  // Collapse all dates except the most recent one
+  // Collapse all dates except the most recent one (keep matches visible during serial search)
   useEffect(() => {
+    if (searchingSerial) {
+      setCollapsedDates({})
+      return
+    }
     if (dateKeys.length > 1) {
       const collapsed = {}
       dateKeys.forEach((date, idx) => {
@@ -188,7 +207,7 @@ export default function DispatchForm() {
       })
       setCollapsedDates(collapsed)
     }
-  }, [dispatches.length, filterTab]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dispatches.length, filterTab, searchingSerial]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function toggleDateCollapse(date) {
     setCollapsedDates(prev => ({ ...prev, [date]: !prev[date] }))
@@ -424,7 +443,15 @@ export default function DispatchForm() {
         .eq('serial_no', form.serial_no.trim())
         .limit(1)
       if (dupDisp && dupDisp.length) {
-        showToast(`Parchi No ${form.serial_no.trim()} is already entered (truck ${dupDisp[0].truck_number || '?'} on ${dupDisp[0].date}). Looks like a duplicate.`, 'error')
+        const dup = dupDisp[0]
+        showToast(
+          `Parchi No ${form.serial_no.trim()} is already entered (truck ${dup.truck_number || '?'} on ${dup.date}). Looks like a duplicate.${dup.id ? ' Tap to open it.' : ''}`,
+          'error',
+          {
+            duration: 8000,
+            onClick: dup.id ? () => navigate(`/dispatch/${dup.id}`) : undefined,
+          },
+        )
         return
       }
     }
@@ -620,6 +647,14 @@ export default function DispatchForm() {
           </div>
         )}
 
+        {!showForm && (
+          <SerialSearchInput
+            value={serialInput}
+            onChange={setSerialInput}
+            placeholder="Search serial / parchi no (all dates)…"
+          />
+        )}
+
         {/* Filter Tabs — only when viewing list */}
         {!showForm && (
         <div style={{
@@ -656,8 +691,16 @@ export default function DispatchForm() {
             ) : dateKeys.length === 0 ? (
               <div style={{ background: '#fff', borderRadius: 14, border: '1.5px solid #e5ddd0', padding: 24, textAlign: 'center' }}>
                 <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 8 }}><Truck size={24} style={{ color: '#b5b8a8' }} /></div>
-                <p style={{ fontSize: 12, color: '#595c4a' }}>No dispatches found</p>
-                <p style={{ fontSize: 11, color: '#b5b8a8', marginTop: 4 }}>Add your first dispatch to get started</p>
+                <p style={{ fontSize: 12, color: '#595c4a' }}>
+                  {serialSearchActive(serialInput)
+                    ? `No dispatches with serial ${serialInput.trim()}`
+                    : 'No dispatches found'}
+                </p>
+                <p style={{ fontSize: 11, color: '#b5b8a8', marginTop: 4 }}>
+                  {serialSearchActive(serialInput)
+                    ? 'This looks across all dates. Clear the search to use Week / Month / All again.'
+                    : 'Add your first dispatch to get started'}
+                </p>
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -716,7 +759,11 @@ export default function DispatchForm() {
                                     Truck {dispatch.truck_number}
                                   </div>
                                   <div style={{ fontSize: 10, color: '#8a8d7a', marginTop: 1 }}>
-                                    {dispatch.customers?.name || 'Unknown'} · {dispatch.dispatch_time?.slice(0, 5) || '-'}
+                                    {[
+                                      dispatch.serial_no ? `#${dispatch.serial_no}` : null,
+                                      dispatch.customers?.name || 'Unknown',
+                                      dispatch.dispatch_time?.slice(0, 5) || '-',
+                                    ].filter(Boolean).join(' · ')}
                                   </div>
                                 </div>
                                 <div style={{ textAlign: 'right', flexShrink: 0 }}>
