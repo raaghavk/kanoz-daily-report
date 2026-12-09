@@ -21,7 +21,7 @@ export default function DeleteRequestButton({ entityType, entityId, entityLabel,
         .eq('entity_type', entityType)
         .eq('entity_id', entityId)
         .eq('status', 'pending')
-        .single()
+        .maybeSingle()
 
       if (data) {
         setPendingRequest(data)
