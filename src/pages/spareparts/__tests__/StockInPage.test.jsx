@@ -54,14 +54,14 @@ function chain(result) {
 const part = { id: 'part1', name: 'Bearing 6205', unit: 'pcs', category: 'Bearing', brand: 'SKF' }
 const supplier = { id: 'sup1', name: 'Rajesh Electricals' }
 
-function mockLoad({ parts = [part], suppliers = [supplier], plants = [{ id: 'p1', name: 'Prayagraj' }], error = null, hang = false } = {}) {
+function mockLoad({ parts = [part], suppliers = [supplier], plants = [{ id: 'p1', name: 'Prayagraj' }], machines = [{ id: 'm1', name: 'Hammer Mill' }], error = null, hang = false } = {}) {
   supabase.from.mockImplementation((table) => {
     if (hang) return chain(new Promise(() => {}))
     if (error) return chain({ data: null, error })
     if (table === 'spare_parts') return chain({ data: parts, error: null })
     if (table === 'spare_parts_suppliers') return chain({ data: suppliers, error: null })
     if (table === 'plants') return chain({ data: plants, error: null })
-    if (table === 'machines') return chain({ data: [{ id: 'm1', name: 'Hammer Mill' }], error: null })
+    if (table === 'machines') return chain({ data: machines, error: null })
     if (table === 'spare_parts_plant_config') {
       const c = chain({ data: null, error: null })
       c.upsert = vi.fn(() => Promise.resolve({ error: null }))
@@ -313,5 +313,15 @@ describe('StockInPage load and save errors', () => {
     expect(rows[0].part_id).toBe('part1')
     expect(rows[1].part_id).toBe('part2')
     expect(rows[0].machine_id).toBe('m1')
+  })
+
+  it('points to plant settings when the plant has no active machines', async () => {
+    mockLoad({ machines: [] })
+    renderPage()
+    expect(await screen.findByText(/upload bill pdf \/ photo/i)).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/plant settings/i)
+    expect(screen.getByRole('link', { name: /plant settings/i })).toHaveAttribute('href', '/admin')
+    expect(screen.queryByRole('combobox', { name: 'Machine 1' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /add machine/i })).not.toBeInTheDocument()
   })
 })

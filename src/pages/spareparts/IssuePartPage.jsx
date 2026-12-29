@@ -102,6 +102,7 @@ export default function IssuePartPage() {
     if (!selectedPlantId) { showToast('Please select a plant', 'error'); return }
     if (!formData.part_id) { showToast('Please select a part', 'error'); return }
     if (!formData.quantity || parseFloat(formData.quantity) <= 0) { showToast('Enter a valid quantity', 'error'); return }
+    if (!machines.length) { showToast('Add machines in Plant Settings before recording usage', 'error'); return }
     if (!formData.machine_id) { showToast('Please select a machine', 'error'); return }
     if (!formData.purpose) { showToast('Please select a purpose', 'error'); return }
     if (!formData.usage_date) { showToast('Please select a date', 'error'); return }
@@ -205,11 +206,9 @@ export default function IssuePartPage() {
         <div style={cardStyle}>
           <div style={{ fontSize: 12, fontWeight: 700, color: '#2d6a4f', textTransform: 'uppercase', letterSpacing: 0.5 }}>Where & Why?</div>
           <MachineSelect
-            plantId={selectedPlantId}
             machines={machines}
             value={formData.machine_id}
             onChange={id => setFormData(prev => ({ ...prev, machine_id: id }))}
-            onMachineAdded={m => setMachines(prev => prev.some(x => x.id === m.id) ? prev : [...prev, m])}
             required
             inputStyle={inputStyle}
             labelStyle={labelStyle}

@@ -6,7 +6,7 @@ import { showToast } from '../../components/Toast'
 import PageHeader from '../../components/PageHeader'
 import Modal from '../../components/Modal'
 import ErrorState from '../../components/ErrorState'
-import MachineSelect from '../../components/MachineSelect'
+import MachineSelect, { NoActiveMachinesMessage } from '../../components/MachineSelect'
 import { Loader2, Plus, FileText, X, Upload, Edit2, CheckCircle, AlertTriangle, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { getBrands, saveCustomBrand } from '../../lib/brands'
 import { getLocalDate } from '../../lib/dateUtils'
@@ -678,18 +678,19 @@ export default function StockInPage() {
                     <input aria-label={`Rate per unit ${i + 1}`} type="number" value={line.rate_per_unit} onChange={e => updateLine(i, { rate_per_unit: e.target.value })} placeholder="0.00" min="0" step="0.01" style={inputStyle} />
                   </div>
                 </div>
-                <MachineSelect
-                  plantId={formData.plant_id}
-                  machines={machines}
-                  value={line.machine_id}
-                  onChange={id => updateLine(i, { machine_id: id })}
-                  onMachineAdded={m => setMachines(prev => prev.some(x => x.id === m.id) ? prev : [...prev, m])}
-                  optional
-                  label="Machine"
-                  ariaLabel={`Machine ${i + 1}`}
-                  inputStyle={inputStyle}
-                  labelStyle={labelStyle}
-                />
+                {i === 0 && machines.length === 0 && <NoActiveMachinesMessage />}
+                {machines.length > 0 && (
+                  <MachineSelect
+                    machines={machines}
+                    value={line.machine_id}
+                    onChange={id => updateLine(i, { machine_id: id })}
+                    optional
+                    label="Machine"
+                    ariaLabel={`Machine ${i + 1}`}
+                    inputStyle={inputStyle}
+                    labelStyle={labelStyle}
+                  />
+                )}
                 {line.part_id && formData.plant_id && (
                   <div>
                     <label style={labelStyle}>Min stock at {plants.find(p => p.id === formData.plant_id)?.name || 'plant'} {req}</label>

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 const authState = {
@@ -47,18 +47,10 @@ function mockLoad({
   usage = [],
   config = null,
   insertUsage,
-  insertMachine,
 } = {}) {
   supabase.from.mockImplementation((table) => {
     if (table === 'spare_parts') return chain({ data: parts, error: null })
-    if (table === 'machines') {
-      const c = chain({ data: machines, error: null })
-      c.insert = insertMachine || vi.fn(() => {
-        const created = { id: 'm-new', name: 'Crusher' }
-        return chain({ data: created, error: null })
-      })
-      return c
-    }
+    if (table === 'machines') return chain({ data: machines, error: null })
     if (table === 'spare_parts_purchases') return chain({ data: purchases, error: null })
     if (table === 'spare_parts_usage') {
       const c = chain({ data: usage, error: null })
@@ -76,6 +68,7 @@ function renderPage() {
       <Routes>
         <Route path="/spare-parts/issue" element={<IssuePartPage />} />
         <Route path="/spare-parts" element={<div>Spare home</div>} />
+        <Route path="/admin" element={<div>Plant Settings</div>} />
       </Routes>
     </MemoryRouter>,
   )
@@ -137,31 +130,21 @@ describe('IssuePartPage required fields and machine list', () => {
     })
   })
 
-  it('adds a machine from this screen into the plant machines list and selects it', async () => {
-    const insertMachine = vi.fn(() => {
-      const created = { id: 'm-new', name: 'Crusher' }
-      const c = chain({ data: created, error: null })
-      c.select = vi.fn(() => c)
-      c.single = vi.fn(() => Promise.resolve({ data: created, error: null }))
-      return c
-    })
-    mockLoad({ machines: [], insertMachine })
+  it('points to plant settings when there are no active machines and does not insert', async () => {
+    const insert = vi.fn(() => chain({ data: [{ id: 'u1' }], error: null }))
+    mockLoad({ machines: [], insertUsage: insert })
     renderPage()
-    expect(await screen.findByText(/no machines on this plant yet/i)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /add machine/i }))
-    const dialog = await screen.findByRole('dialog', { name: 'Add Machine' })
-    fireEvent.change(within(dialog).getByLabelText('New machine name'), { target: { value: 'Crusher' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: /add machine/i }))
-    await waitFor(() => expect(insertMachine).toHaveBeenCalled())
-    expect(insertMachine.mock.calls[0][0]).toMatchObject({
-      plant_id: 'p1',
-      name: 'Crusher',
-      is_active: true,
-    })
-    await waitFor(() => {
-      expect(screen.getByRole('combobox', { name: 'Machine / Equipment' })).toHaveValue('m-new')
-    })
-    expect(screen.queryByText('Add Machine')).not.toBeInTheDocument()
+    expect(await screen.findByRole('status')).toHaveTextContent(/plant settings/i)
+    expect(screen.getByRole('link', { name: /plant settings/i })).toHaveAttribute('href', '/admin')
+    expect(screen.queryByRole('combobox', { name: 'Machine / Equipment' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /add machine/i })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Part' }), { target: { value: 'part1' } })
+    fireEvent.change(screen.getByLabelText('Quantity Used'), { target: { value: '2' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Purpose' }), { target: { value: 'Preventive Maintenance' } })
+    fireEvent.change(screen.getByLabelText('Issued To'), { target: { value: 'Ravi' } })
+    fireEvent.click(screen.getByRole('button', { name: /record usage/i }))
+    expect(showToast).toHaveBeenCalledWith('Add machines in Plant Settings before recording usage', 'error')
+    expect(insert).not.toHaveBeenCalled()
   })
 
   it('does not insert usage when notes are the only filled extra field', async () => {
