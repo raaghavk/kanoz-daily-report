@@ -5,36 +5,60 @@ import { supabase } from '../../lib/supabase'
 import { showToast } from '../../components/Toast'
 import PageHeader from '../../components/PageHeader'
 import Modal from '../../components/Modal'
-import { Loader2, Plus, FileText, X, Upload, Edit2, CheckCircle } from 'lucide-react'
+import ErrorState from '../../components/ErrorState'
+import { Loader2, Plus, FileText, X, Upload, Edit2, CheckCircle, AlertTriangle, RefreshCw } from 'lucide-react'
 import { getBrands, saveCustomBrand } from '../../lib/brands'
 import { getLocalDate } from '../../lib/dateUtils'
+import {
+  describeSaveError,
+  describeUploadError,
+  LOAD_TIMEOUT_MS,
+  uploadSparePartBill,
+  withTimeout,
+} from '../../lib/billUpload'
 
 // ── Bill PDF / Image uploader ─────────────────────────────────────────────────
 function BillUpload({ value, onChange, required }) {
   const fileRef = useRef()
   const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState('')
+  const [pendingFile, setPendingFile] = useState(null)
+
+  async function uploadFile(file) {
+    if (!file) return
+    setUploading(true)
+    setUploadError('')
+    try {
+      const publicUrl = await uploadSparePartBill(supabase, file)
+      onChange(publicUrl)
+      setPendingFile(null)
+      showToast('Bill uploaded', 'success')
+    } catch (err) {
+      const msg = describeUploadError(err)
+      setUploadError(msg)
+      setPendingFile(file)
+      onChange(null)
+      showToast(msg, 'error')
+      if (fileRef.current) fileRef.current.value = ''
+    } finally {
+      setUploading(false)
+    }
+  }
 
   async function handleFile(e) {
     const file = e.target.files[0]
     if (!file) return
-    const allowed = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']
-    if (!allowed.includes(file.type)) { showToast('Only PDF or image files allowed', 'error'); fileRef.current.value = ''; return }
-    if (file.size > 15 * 1024 * 1024) { showToast('File must be under 15MB', 'error'); fileRef.current.value = ''; return }
-    setUploading(true)
-    try {
-      const ext = file.name.split('.').pop()
-      const fileName = `${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`
-      const filePath = `spare-parts-bills/${fileName}`
-      const { error } = await supabase.storage.from('photos').upload(filePath, file, { cacheControl: '3600', upsert: false, contentType: file.type })
-      if (error) throw error
-      const { data: urlData } = supabase.storage.from('photos').getPublicUrl(filePath)
-      onChange(urlData.publicUrl)
-      showToast('Bill uploaded', 'success')
-    } catch { showToast('Upload failed', 'error'); fileRef.current.value = '' }
-    finally { setUploading(false) }
+    setPendingFile(file)
+    await uploadFile(file)
   }
 
-  function clear() { onChange(null); if (fileRef.current) fileRef.current.value = '' }
+  function clear() {
+    onChange(null)
+    setUploadError('')
+    setPendingFile(null)
+    if (fileRef.current) fileRef.current.value = ''
+  }
+
   const isPdf = value && value.toLowerCase().includes('.pdf')
 
   return (
@@ -49,15 +73,34 @@ function BillUpload({ value, onChange, required }) {
             </a>
             <div style={{ fontSize: 10, color: '#595c4a' }}>Tap to open · tap × to replace</div>
           </div>
-          <button onClick={clear} style={{ width: 28, height: 28, borderRadius: '50%', background: 'rgba(0,0,0,0.1)', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <button type="button" onClick={clear} style={{ width: 28, height: 28, borderRadius: '50%', background: 'rgba(0,0,0,0.1)', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
             <X size={14} style={{ color: '#2c2c2c' }} />
           </button>
         </div>
       ) : (
-        <button onClick={() => fileRef.current?.click()} disabled={uploading}
-          style={{ width: '100%', padding: '14px 12px', borderRadius: 12, border: `2px dashed ${required ? '#fca5a5' : '#b8d4c4'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, color: '#2d6a4f', cursor: uploading ? 'not-allowed' : 'pointer', background: 'rgba(45,106,79,0.03)', fontWeight: 600, fontSize: 13 }}>
-          {uploading ? <><Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} /> Uploading...</> : <><Upload size={18} /> Upload Bill PDF / Photo</>}
-        </button>
+        <div>
+          <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading}
+            style={{ width: '100%', padding: '14px 12px', borderRadius: 12, border: `2px dashed ${required || uploadError ? '#fca5a5' : '#b8d4c4'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, color: '#2d6a4f', cursor: uploading ? 'not-allowed' : 'pointer', background: 'rgba(45,106,79,0.03)', fontWeight: 600, fontSize: 13 }}>
+            {uploading ? <><Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} /> Compressing & uploading bill…</> : <><Upload size={18} /> Upload Bill PDF / Photo</>}
+          </button>
+          {uploading && (
+            <div style={{ fontSize: 11, color: '#8a8d7a', marginTop: 6, textAlign: 'center' }}>
+              Photos are compressed first so this should finish in a few seconds on mobile data.
+            </div>
+          )}
+          {uploadError && !uploading && (
+            <div role="alert" style={{ marginTop: 8, padding: '10px 12px', borderRadius: 10, background: '#fee2e2', border: '1px solid #fca5a5' }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                <AlertTriangle size={16} style={{ color: '#b91c1c', flexShrink: 0, marginTop: 1 }} />
+                <div style={{ flex: 1, fontSize: 12, color: '#b91c1c', fontWeight: 600 }}>{uploadError}</div>
+              </div>
+              <button type="button" onClick={() => pendingFile && uploadFile(pendingFile)}
+                style={{ marginTop: 8, width: '100%', padding: '8px 0', background: '#2d6a4f', color: 'white', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                <RefreshCw size={12} /> Retry upload
+              </button>
+            </div>
+          )}
+        </div>
       )}
     </div>
   )
@@ -147,7 +190,7 @@ function AddPartModal({ isOpen, onClose, onPartAdded, orgId }) {
 }
 
 // ── Review / Summary screen ───────────────────────────────────────────────────
-function ReviewScreen({ formData, parts, suppliers, plants, onEdit, onConfirm, submitting }) {
+function ReviewScreen({ formData, parts, suppliers, plants, onEdit, onConfirm, submitting, saveError }) {
   const part = parts.find(p => p.id === formData.part_id)
   const supplier = suppliers.find(s => s.id === formData.supplier_id)
   const receivingPlant = plants.find(p => p.id === formData.plant_id)
@@ -229,13 +272,20 @@ function ReviewScreen({ formData, parts, suppliers, plants, onEdit, onConfirm, s
           </div>
         )}
 
+        {saveError && (
+          <div role="alert" style={{ background: '#fee2e2', border: '1px solid #fca5a5', borderRadius: 12, padding: '12px 14px' }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#b91c1c', marginBottom: 4 }}>Could not save purchase</div>
+            <div style={{ fontSize: 12, color: '#7f1d1d' }}>{saveError}</div>
+          </div>
+        )}
+
         {/* Actions */}
         <div style={{ display: 'flex', gap: 10 }}>
-          <button onClick={onEdit} style={{ flex: 1, padding: '13px 0', background: '#f3f4f6', color: '#2c2c2c', borderRadius: 12, fontSize: 14, fontWeight: 700, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+          <button type="button" onClick={onEdit} style={{ flex: 1, padding: '13px 0', background: '#f3f4f6', color: '#2c2c2c', borderRadius: 12, fontSize: 14, fontWeight: 700, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
             <Edit2 size={15} /> Edit
           </button>
-          <button onClick={onConfirm} disabled={submitting} style={{ flex: 2, padding: '13px 0', background: '#2d6a4f', color: 'white', borderRadius: 12, fontSize: 14, fontWeight: 700, border: 'none', cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.6 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-            {submitting ? <><Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> Saving...</> : <><CheckCircle size={16} /> Confirm & Save</>}
+          <button type="button" onClick={onConfirm} disabled={submitting} style={{ flex: 2, padding: '13px 0', background: '#2d6a4f', color: 'white', borderRadius: 12, fontSize: 14, fontWeight: 700, border: 'none', cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.6 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+            {submitting ? <><Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> Saving...</> : <><CheckCircle size={16} /> {saveError ? 'Retry save' : 'Confirm & Save'}</>}
           </button>
         </div>
       </div>
@@ -252,9 +302,14 @@ export default function StockInPage() {
   const [plants, setPlants] = useState([])
   const [existingConfigs, setExistingConfigs] = useState({}) // part_id → min_stock_level if already configured
   const [loadingData, setLoadingData] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const [showAddPart, setShowAddPart] = useState(false)
   const [showReview, setShowReview] = useState(false)
+  const hasLoadedRef = useRef(false)
+  const plantId = plant?.id
+  const orgId = plant?.org_id
 
   const GST_OPTIONS = ['0', '5', '12', '18', '28']
 
@@ -275,7 +330,9 @@ export default function StockInPage() {
     notes: '',
   })
 
-  useEffect(() => { if (plant?.org_id) loadData() }, [plant]) // eslint-disable-line
+  // Depend on plant id/org, not the object identity — AuthContext replaces
+  // `plant` on token refresh, which used to remount this page into an endless spinner.
+  useEffect(() => { loadData() }, [plantId, orgId]) // eslint-disable-line
 
   // Auto-compute warranty expiry when months or date changes
   useEffect(() => {
@@ -287,18 +344,37 @@ export default function StockInPage() {
   }, [formData.warranty_months, formData.purchase_date])
 
   async function loadData() {
-    setLoadingData(true)
+    if (!orgId) {
+      setLoadingData(false)
+      setLoadError('No plant selected. Switch plant from Settings and retry.')
+      return
+    }
+    if (!hasLoadedRef.current) setLoadingData(true)
+    setLoadError('')
     try {
-      const [partsRes, suppliersRes, plantsRes] = await Promise.all([
-        supabase.from('spare_parts').select('id, name, unit, category, brand').eq('org_id', plant.org_id).eq('is_active', true).order('name'),
-        supabase.from('spare_parts_suppliers').select('id, name').eq('org_id', plant.org_id).eq('is_active', true).order('name'),
-        supabase.from('plants').select('id, name').eq('org_id', plant.org_id).eq('is_active', true).order('name'),
-      ])
+      const [partsRes, suppliersRes, plantsRes] = await withTimeout(
+        Promise.all([
+          supabase.from('spare_parts').select('id, name, unit, category, brand').eq('org_id', orgId).eq('is_active', true).order('name'),
+          supabase.from('spare_parts_suppliers').select('id, name').eq('org_id', orgId).eq('is_active', true).order('name'),
+          supabase.from('plants').select('id, name').eq('org_id', orgId).eq('is_active', true).order('name'),
+        ]),
+        LOAD_TIMEOUT_MS,
+        'Loading timed out. Check your connection and retry.',
+      )
+      const firstErr = partsRes.error || suppliersRes.error || plantsRes.error
+      if (firstErr) throw firstErr
       setParts(partsRes.data || [])
       setSuppliers(suppliersRes.data || [])
       setPlants(plantsRes.data || [])
-      setFormData(prev => ({ ...prev, plant_id: plant.id || '' }))
-    } catch { showToast('Failed to load data', 'error') } finally { setLoadingData(false) }
+      setFormData(prev => ({ ...prev, plant_id: plantId || prev.plant_id || '' }))
+      hasLoadedRef.current = true
+    } catch (err) {
+      const msg = err?.message || 'Failed to load the purchase form'
+      setLoadError(msg)
+      showToast(msg, 'error')
+    } finally {
+      setLoadingData(false)
+    }
   }
 
   // When part or plant changes, check if a min stock config already exists
@@ -337,6 +413,7 @@ export default function StockInPage() {
   async function handleConfirm() {
     if (submitting) return
     try {
+      setSaveError('')
       setSubmitting(true)
       // Save purchase
       const { error } = await supabase.from('spare_parts_purchases').insert([{
@@ -357,16 +434,21 @@ export default function StockInPage() {
       if (error) throw error
       // Upsert plant-level min stock config
       if (formData.plant_id && formData.part_id && formData.min_stock_level !== '') {
-        await supabase.from('spare_parts_plant_config').upsert({
+        const { error: configErr } = await supabase.from('spare_parts_plant_config').upsert({
           org_id: plant.org_id,
           plant_id: formData.plant_id,
           part_id: formData.part_id,
           min_stock_level: parseFloat(formData.min_stock_level) || 0,
         }, { onConflict: 'plant_id,part_id' })
+        if (configErr) throw configErr
       }
       showToast('Stock added successfully', 'success')
       navigate(-1)
-    } catch { showToast('Failed to save', 'error') } finally { setSubmitting(false) }
+    } catch (err) {
+      const msg = describeSaveError(err)
+      setSaveError(msg)
+      showToast(msg, 'error')
+    } finally { setSubmitting(false) }
   }
 
   const selectedPart = parts.find(p => p.id === formData.part_id)
@@ -380,8 +462,16 @@ export default function StockInPage() {
   const req = <span style={{ color: '#d32f2f' }}>*</span>
 
   if (loadingData) return (
-    <div style={{ minHeight: '100%', background: '#fefae0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+    <div style={{ minHeight: '100%', background: '#fefae0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
       <Loader2 size={32} style={{ color: '#2d6a4f', animation: 'spin 1s linear infinite' }} />
+      <p style={{ fontSize: 13, color: '#595c4a' }}>Loading purchase form…</p>
+    </div>
+  )
+
+  if (loadError && !hasLoadedRef.current) return (
+    <div style={{ minHeight: '100%', background: '#fefae0' }}>
+      <PageHeader title="Stock In" subtitle="Record parts received" backTo="/spare-parts" />
+      <ErrorState message={loadError} onRetry={loadData} />
     </div>
   )
 
@@ -392,9 +482,10 @@ export default function StockInPage() {
       parts={parts}
       suppliers={suppliers}
       plants={plants}
-      onEdit={() => setShowReview(false)}
+      onEdit={() => { setShowReview(false); setSaveError('') }}
       onConfirm={handleConfirm}
       submitting={submitting}
+      saveError={saveError}
     />
   )
 
@@ -424,7 +515,7 @@ export default function StockInPage() {
                 <Plus size={12} /> Add New Part
               </button>
             </div>
-            <select value={formData.part_id} onChange={e => setFormData({ ...formData, part_id: e.target.value })}
+            <select aria-label="Part" value={formData.part_id} onChange={e => setFormData({ ...formData, part_id: e.target.value })}
               style={{ ...inputStyle, color: formData.part_id ? '#2c2c2c' : '#8a8d7a' }}>
               <option value="">Select part</option>
               {parts.map(p => <option key={p.id} value={p.id}>{p.name}{p.category ? ` (${p.category})` : ''}</option>)}
@@ -441,7 +532,7 @@ export default function StockInPage() {
 
           <div>
             <label style={labelStyle}>Supplier {req}</label>
-            <select value={formData.supplier_id} onChange={e => setFormData({ ...formData, supplier_id: e.target.value })}
+            <select aria-label="Supplier" value={formData.supplier_id} onChange={e => setFormData({ ...formData, supplier_id: e.target.value })}
               style={{ ...inputStyle, color: formData.supplier_id ? '#2c2c2c' : '#8a8d7a' }}>
               <option value="">Select supplier</option>
               {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -467,11 +558,11 @@ export default function StockInPage() {
                 Qty {req}
                 {selectedPart && <span style={{ fontWeight: 800, color: '#2d6a4f', marginLeft: 4, textTransform: 'lowercase' }}>({selectedPart.unit})</span>}
               </label>
-              <input type="number" value={formData.quantity} onChange={e => setFormData({ ...formData, quantity: e.target.value })} placeholder="0" min="0" step="0.01" style={inputStyle} />
+              <input aria-label="Quantity" type="number" value={formData.quantity} onChange={e => setFormData({ ...formData, quantity: e.target.value })} placeholder="0" min="0" step="0.01" style={inputStyle} />
             </div>
             <div style={{ flex: 1 }}>
               <label style={labelStyle}>Rate / {selectedPart ? selectedPart.unit : 'unit'} (₹) {req}</label>
-              <input type="number" value={formData.rate_per_unit} onChange={e => setFormData({ ...formData, rate_per_unit: e.target.value })} placeholder="0.00" min="0" step="0.01" style={inputStyle} />
+              <input aria-label="Rate per unit" type="number" value={formData.rate_per_unit} onChange={e => setFormData({ ...formData, rate_per_unit: e.target.value })} placeholder="0.00" min="0" step="0.01" style={inputStyle} />
             </div>
           </div>
 
@@ -518,7 +609,7 @@ export default function StockInPage() {
           </div>
           <div>
             <label style={labelStyle}>Purchased By {req}</label>
-            <input type="text" value={formData.purchased_by} onChange={e => setFormData({ ...formData, purchased_by: e.target.value })} placeholder="Name of person who purchased" style={inputStyle} />
+            <input aria-label="Purchased by" type="text" value={formData.purchased_by} onChange={e => setFormData({ ...formData, purchased_by: e.target.value })} placeholder="Name of person who purchased" style={inputStyle} />
           </div>
         </div>
 
@@ -533,7 +624,7 @@ export default function StockInPage() {
                 Alert when stock falls below {req}
                 {selectedPart && <span style={{ fontWeight: 800, color: '#2d6a4f', marginLeft: 4, textTransform: 'lowercase' }}>({selectedPart.unit})</span>}
               </label>
-              <input type="number" value={formData.min_stock_level} onChange={e => setFormData({ ...formData, min_stock_level: e.target.value })}
+              <input aria-label="Minimum stock level" type="number" value={formData.min_stock_level} onChange={e => setFormData({ ...formData, min_stock_level: e.target.value })}
                 placeholder="e.g., 2" min="0" step="1" style={inputStyle} />
               <div style={{ fontSize: 11, color: '#8a8d7a', marginTop: 4 }}>
                 {existingConfigs[`${formData.plant_id}__${formData.part_id}`] != null
@@ -563,7 +654,7 @@ export default function StockInPage() {
               <div style={{ display: 'flex', gap: 10 }}>
                 <div style={{ flex: 1 }}>
                   <label style={labelStyle}>Duration (Months) {req}</label>
-                  <input type="number" value={formData.warranty_months} onChange={e => setFormData({ ...formData, warranty_months: e.target.value })} placeholder="e.g., 12" min="0" style={inputStyle} />
+                  <input aria-label="Warranty duration months" type="number" value={formData.warranty_months} onChange={e => setFormData({ ...formData, warranty_months: e.target.value })} placeholder="e.g., 12" min="0" style={inputStyle} />
                 </div>
                 <div style={{ flex: 1 }}>
                   <label style={labelStyle}>Expiry Date {req}</label>
