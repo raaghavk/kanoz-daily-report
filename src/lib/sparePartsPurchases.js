@@ -1,3 +1,35 @@
+export const PURCHASE_BILL_SELECT = '*, spare_parts(name, unit, brand, category, part_number), spare_parts_suppliers(name, phone, gst_number, contact_person)'
+
+export function purchaseBillKey(rowOrGroup) {
+  return rowOrGroup?.bill_group_id || rowOrGroup?.id
+}
+
+export async function loadPurchaseBill(client, { plantId, id }) {
+  if (!id) return null
+  const grouped = await client.from('spare_parts_purchases').select(PURCHASE_BILL_SELECT).eq('plant_id', plantId).eq('bill_group_id', id)
+  let rows = []
+  if (!grouped.error && grouped.data?.length) {
+    rows = grouped.data
+  } else {
+    const single = await client.from('spare_parts_purchases').select(PURCHASE_BILL_SELECT).eq('plant_id', plantId).eq('id', id)
+    if (single.error) throw single.error
+    rows = single.data || []
+  }
+  if (!rows.length) return null
+  const group = groupPurchasesByBill(rows)[0]
+  const machineIds = [...new Set(rows.map(r => r.machine_id).filter(Boolean))]
+  if (!machineIds.length) return group
+  const machinesRes = await client.from('machines').select('id, name').in('id', machineIds)
+  const names = Object.fromEntries((machinesRes.data || []).map(m => [m.id, m.name]))
+  return {
+    ...group,
+    lines: group.lines.map(l => ({
+      ...l,
+      machines: l.machine_id && names[l.machine_id] ? { name: names[l.machine_id] } : (l.machines || null),
+    })),
+  }
+}
+
 /** Group spare_parts_purchases rows that share a bill into one card. */
 
 export function groupPurchasesByBill(records) {

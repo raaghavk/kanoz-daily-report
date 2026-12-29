@@ -113,8 +113,8 @@ export default function PartDetailPage() {
 
   // Merge purchases + usages into a single timeline
   const timeline = [
-    ...purchases.map(p => ({ type: 'in', date: p.purchase_date, qty: p.quantity, label: p.spare_parts_suppliers?.name || 'Unknown supplier', sub: [p.plants?.name, p.bill_number ? `Bill: ${p.bill_number}` : ''].filter(Boolean).join(' · '), amount: p.total_amount, id: p.id })),
-    ...usages.map(u => ({ type: 'out', date: u.usage_date, qty: u.quantity, label: usageMachineLabel(u) || 'General use', sub: [u.plants?.name, u.purpose].filter(Boolean).join(' · '), issued: u.issued_to, id: u.id })),
+    ...purchases.map(p => ({ type: 'in', date: p.purchase_date, qty: p.quantity, label: p.spare_parts_suppliers?.name || 'Unknown supplier', sub: [p.plants?.name, p.bill_number ? `Bill: ${p.bill_number}` : ''].filter(Boolean).join(' · '), amount: p.total_amount, id: p.id, path: `/spare-parts/purchase-history/${p.bill_group_id || p.id}` })),
+    ...usages.map(u => ({ type: 'out', date: u.usage_date, qty: u.quantity, label: usageMachineLabel(u) || 'General use', sub: [u.plants?.name, u.purpose].filter(Boolean).join(' · '), issued: u.issued_to, id: u.id, path: `/spare-parts/usage-history/${u.id}` })),
   ].sort((a, b) => new Date(b.date) - new Date(a.date))
 
   function fmt(dateStr) {
@@ -245,7 +245,13 @@ export default function PartDetailPage() {
           ) : (
             <div style={{ background: '#fff', borderRadius: 12, border: '1.5px solid #e5ddd0', overflow: 'hidden' }}>
               {timeline.map((t, idx) => (
-                <div key={t.id} style={{ borderTop: idx > 0 ? '1px solid #f0ebe0' : 'none', display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px' }}>
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-label={t.type === 'in' ? `Open ${t.label} purchase` : `Open ${t.label} usage`}
+                  onClick={() => t.path && navigate(t.path)}
+                  style={{ width: '100%', textAlign: 'left', borderTop: idx > 0 ? '1px solid #f0ebe0' : 'none', display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', background: 'none', border: 'none', cursor: t.path ? 'pointer' : 'default' }}
+                >
                   <div style={{ width: 32, height: 32, borderRadius: 8, background: t.type === 'in' ? '#e8f0ec' : '#fff3e0', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     {t.type === 'in'
                       ? <ArrowDownCircle size={16} style={{ color: '#2d6a4f' }} />
@@ -262,7 +268,7 @@ export default function PartDetailPage() {
                     </div>
                     {t.type === 'in' && t.amount > 0 && <div style={{ fontSize: 10, color: '#8a8d7a' }}>₹{Number(t.amount).toLocaleString('en-IN')}</div>}
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           )}

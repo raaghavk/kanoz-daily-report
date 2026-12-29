@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import PageHeader from '../../components/PageHeader'
@@ -6,6 +7,7 @@ import { Loader2, Download } from 'lucide-react'
 import { usageMachineLabel } from '../../lib/machines'
 export default function SparePartsUsageHistoryPage() {
   const { plant } = useAuth()
+  const navigate = useNavigate()
     const [records, setRecords] = useState([])
   const [loading, setLoading] = useState(true)
   const [filterMonth, setFilterMonth] = useState(() => {
@@ -23,14 +25,11 @@ export default function SparePartsUsageHistoryPage() {
       const lastDay = new Date(parseInt(year), parseInt(month), 0)
       const to = `${lastDay.getFullYear()}-${String(lastDay.getMonth() + 1).padStart(2, '0')}-${String(lastDay.getDate()).padStart(2, '0')}`
 
-      const { data, error } = await supabase
-        .from('spare_parts_usage')
-        .select('id, usage_date, quantity, machine_name, machine_id, purpose, issued_to, notes, part_id, spare_parts(name, unit, brand, category), machines(name)')
-        .eq('plant_id', plant.id)
-        .gte('usage_date', from)
-        .lte('usage_date', to)
-        .order('usage_date', { ascending: false })
-
+      const SELECT_WITH_MACHINE = 'id, usage_date, quantity, machine_name, machine_id, purpose, issued_to, notes, part_id, spare_parts(name, unit, brand, category)'
+      const SELECT_LEGACY = 'id, usage_date, quantity, machine_name, purpose, issued_to, notes, part_id, spare_parts(name, unit, brand, category)'
+      const query = (select) => supabase.from('spare_parts_usage').select(select).eq('plant_id', plant.id).gte('usage_date', from).lte('usage_date', to).order('usage_date', { ascending: false })
+      let { data, error } = await query(SELECT_WITH_MACHINE)
+      if (error) ({ data, error } = await query(SELECT_LEGACY))
       if (error) throw error
       setRecords(data || [])
     } catch { /* silent */ } finally { setLoading(false) }
@@ -65,6 +64,7 @@ export default function SparePartsUsageHistoryPage() {
 
   const monthOptions = Array.from({ length: 12 }, (_, i) => {
     const d = new Date()
+    d.setDate(1)
     d.setMonth(d.getMonth() - i)
     const val = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
     const label = d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
@@ -116,7 +116,13 @@ export default function SparePartsUsageHistoryPage() {
         ) : (
           <div style={{ background: '#fff', borderRadius: 14, border: '1.5px solid #e5ddd0', overflow: 'hidden' }}>
             {records.map((r, idx) => (
-              <div key={r.id} style={{ padding: '12px 16px', borderTop: idx > 0 ? '1px solid #f0ebe0' : 'none', display: 'flex', alignItems: 'center', gap: 12 }}>
+              <button
+                key={r.id}
+                type="button"
+                aria-label={`Open ${r.spare_parts?.name || 'usage'} record`}
+                onClick={() => navigate(`/spare-parts/usage-history/${r.id}`)}
+                style={{ width: '100%', textAlign: 'left', padding: '12px 16px', borderTop: idx > 0 ? '1px solid #f0ebe0' : 'none', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 12 }}
+              >
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 700, color: '#2c2c2c' }}>{r.spare_parts?.name || '—'}</div>
                   <div style={{ fontSize: 11, color: '#8a8d7a', marginTop: 2 }}>
@@ -128,7 +134,7 @@ export default function SparePartsUsageHistoryPage() {
                   <div style={{ fontSize: 14, fontWeight: 700, color: '#d97706' }}>{r.quantity} {r.spare_parts?.unit}</div>
                   <div style={{ fontSize: 10, color: '#8a8d7a' }}>{r.spare_parts?.category || ''}</div>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         )}

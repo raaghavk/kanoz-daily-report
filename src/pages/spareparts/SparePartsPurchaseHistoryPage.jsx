@@ -2,10 +2,12 @@ import { useState, useEffect } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import PageHeader from '../../components/PageHeader'
+import { useNavigate } from 'react-router-dom'
 import { Loader2, Download } from 'lucide-react'
-import { groupPurchasesByBill, billGroupTotal } from '../../lib/sparePartsPurchases'
+import { groupPurchasesByBill, billGroupTotal, purchaseBillKey } from '../../lib/sparePartsPurchases'
 export default function SparePartsPurchaseHistoryPage() {
   const { plant } = useAuth()
+  const navigate = useNavigate()
     const [records, setRecords] = useState([])
   const [loading, setLoading] = useState(true)
   const [filterMonth, setFilterMonth] = useState(() => {
@@ -23,14 +25,11 @@ export default function SparePartsPurchaseHistoryPage() {
       const lastDay = new Date(parseInt(year), parseInt(month), 0)
       const to = `${lastDay.getFullYear()}-${String(lastDay.getMonth() + 1).padStart(2, '0')}-${String(lastDay.getDate()).padStart(2, '0')}`
 
-      const { data, error } = await supabase
-        .from('spare_parts_purchases')
-        .select('id, purchase_date, quantity, rate_per_unit, total_amount, grand_total, gst_percent, bill_number, bill_group_id, freight_amount, warranty_months, warranty_expiry_date, part_id, supplier_id, purchased_by, machine_id, spare_parts(name, unit, brand, category), spare_parts_suppliers(name), machines(name)')
-        .eq('plant_id', plant.id)
-        .gte('purchase_date', from)
-        .lte('purchase_date', to)
-        .order('purchase_date', { ascending: false })
-
+      const SELECT_GROUPED = 'id, purchase_date, quantity, rate_per_unit, total_amount, grand_total, gst_percent, bill_number, bill_group_id, freight_amount, warranty_months, warranty_expiry_date, part_id, supplier_id, purchased_by, spare_parts(name, unit, brand, category), spare_parts_suppliers(name)'
+      const SELECT_LEGACY = 'id, purchase_date, quantity, rate_per_unit, total_amount, grand_total, gst_percent, bill_number, warranty_months, warranty_expiry_date, part_id, supplier_id, purchased_by, spare_parts(name, unit, brand, category), spare_parts_suppliers(name)'
+      const query = (select) => supabase.from('spare_parts_purchases').select(select).eq('plant_id', plant.id).gte('purchase_date', from).lte('purchase_date', to).order('purchase_date', { ascending: false })
+      let { data, error } = await query(SELECT_GROUPED)
+      if (error) ({ data, error } = await query(SELECT_LEGACY))
       if (error) throw error
       setRecords(data || [])
     } catch (err) {
@@ -75,6 +74,7 @@ export default function SparePartsPurchaseHistoryPage() {
   // Generate last 12 months for filter
   const monthOptions = Array.from({ length: 12 }, (_, i) => {
     const d = new Date()
+    d.setDate(1)
     d.setMonth(d.getMonth() - i)
     const val = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
     const label = d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
@@ -125,8 +125,18 @@ export default function SparePartsPurchaseHistoryPage() {
           </div>
         ) : (
           <div style={{ background: '#fff', borderRadius: 14, border: '1.5px solid #e5ddd0', overflow: 'hidden' }}>
-            {bills.map((g, idx) => (
-              <div key={g.id} style={{ padding: '12px 16px', borderTop: idx > 0 ? '1px solid #f0ebe0' : 'none' }}>
+            {bills.map((g, idx) => {
+              const title = g.lines.length === 1
+                ? (g.lines[0].spare_parts?.name || 'purchase')
+                : `${g.lines.length} parts`
+              return (
+              <button
+                key={g.id}
+                type="button"
+                aria-label={`Open ${title} bill`}
+                onClick={() => navigate(`/spare-parts/purchase-history/${purchaseBillKey(g)}`)}
+                style={{ width: '100%', textAlign: 'left', padding: '12px 16px', borderTop: idx > 0 ? '1px solid #f0ebe0' : 'none', background: 'none', border: 'none', cursor: 'pointer' }}
+              >
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 14, fontWeight: 700, color: '#2c2c2c' }}>
@@ -148,8 +158,9 @@ export default function SparePartsPurchaseHistoryPage() {
                     <div style={{ fontSize: 10, color: '#8a8d7a' }}>GST {g.gst_percent}%</div>
                   </div>
                 </div>
-              </div>
-            ))}
+              </button>
+              )
+            })}
           </div>
         )}
       </div>
