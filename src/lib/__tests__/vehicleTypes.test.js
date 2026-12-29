@@ -31,6 +31,7 @@ describe('normalizePhone', () => {
   it('prefixes +91 and strips junk', () => {
     expect(normalizePhone('8858092006')).toBe('+918858092006')
     expect(normalizePhone('+91 88580 92006')).toBe('+918858092006')
+    expect(normalizePhone('08858092006')).toBe('+918858092006')
   })
 })
 

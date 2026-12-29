@@ -8,6 +8,7 @@ import Modal from '../../components/Modal'
 import { MapPin, Phone, Edit2, Loader2, AlertCircle, Calendar } from 'lucide-react'
 import PageHeader from '../../components/PageHeader'
 import { VEHICLE_TYPES } from '../../lib/vehicleTypes'
+import { indianMobileDigits, validateIndianMobile } from '../../lib/indianMobile'
 
 export default function TransporterDetail() {
   const { id: transporterId } = useParams()
@@ -94,7 +95,7 @@ export default function TransporterDetail() {
       setTransporter(transporterData)
       setEditData({
         name: transporterData.name,
-        phone: transporterData.phone,
+        phone: indianMobileDigits(transporterData.phone),
         address: transporterData.address || '',
         category: transporterData.category || '',
         vehicle_number: transporterData.vehicle_number || '',
@@ -121,8 +122,13 @@ export default function TransporterDetail() {
   }
 
   async function handleUpdateTransporter() {
-    if (!editData.name || !editData.phone) {
-      showToast('Please fill in required fields', 'error')
+    if (!editData.name?.trim()) {
+      showToast('Transporter name is required', 'error')
+      return
+    }
+    const phoneCheck = validateIndianMobile(editData.phone)
+    if (!phoneCheck.ok) {
+      showToast(phoneCheck.message, 'error')
       return
     }
 
@@ -131,7 +137,7 @@ export default function TransporterDetail() {
         .from('transporters')
         .update({
           name: editData.name,
-          phone: editData.phone,
+          phone: phoneCheck.e164,
           address: editData.address || null,
           category: editData.category || null,
           vehicle_number: editData.vehicle_number.trim() || null,
@@ -145,7 +151,7 @@ export default function TransporterDetail() {
       setTransporter({
         ...transporter,
         name: editData.name,
-        phone: editData.phone,
+        phone: phoneCheck.e164,
         address: editData.address || null,
         category: editData.category || null,
         vehicle_number: editData.vehicle_number.trim() || null,
@@ -203,6 +209,8 @@ export default function TransporterDetail() {
         backTo="/transporters"
         rightAction={
           <button
+            type="button"
+            aria-label="Edit transporter"
             onClick={() => setShowEditModal(true)}
             style={{ width: 34, height: 34, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(255,255,255,0.1)', border: 'none', cursor: 'pointer', transition: 'all 0.2s' }}
           >
@@ -419,13 +427,19 @@ export default function TransporterDetail() {
           </div>
 
           <div>
-            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#8a8d7a', marginBottom: 6 }}>Phone Number *</label>
-            <input
-              type="tel"
-              value={editData.phone}
-              onChange={e => setEditData({ ...editData, phone: e.target.value })}
-              style={{ width: '100%', padding: '10px 12px', borderRadius: 12, border: '1.5px solid #e5ddd0', background: '#fefae0', fontSize: 14, outline: 'none' }}
-            />
+            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#8a8d7a', marginBottom: 6 }}>Vehicle owner phone *</label>
+            <div style={{ display: 'flex' }}>
+              <span style={{ padding: '10px 8px 10px 12px', background: '#e8f0ec', borderRadius: '12px 0 0 12px', border: '1.5px solid #e5ddd0', borderRight: 'none', fontSize: 14, color: '#2d6a4f', fontWeight: 600 }}>+91</span>
+              <input
+                type="tel"
+                inputMode="numeric"
+                aria-label="Vehicle owner phone"
+                placeholder="10-digit mobile"
+                value={editData.phone}
+                onChange={e => setEditData({ ...editData, phone: e.target.value })}
+                style={{ flex: 1, padding: '10px 12px', borderRadius: '0 12px 12px 0', border: '1.5px solid #e5ddd0', background: '#fefae0', fontSize: 14, outline: 'none' }}
+              />
+            </div>
           </div>
 
           <div>
