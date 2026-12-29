@@ -4,24 +4,47 @@ import { supabase } from '../../lib/supabase'
 import { showToast } from '../../components/Toast'
 import Modal from '../../components/Modal'
 import PageHeader from '../../components/PageHeader'
-import { Search, Plus, Phone, MessageSquare, Loader2, AlertCircle, LocateFixed } from 'lucide-react'
+import { Search, Plus, Phone, MessageSquare, Loader2, AlertCircle, LocateFixed, ChevronRight } from 'lucide-react'
 
 // Categories sorted A-Z, with Other last
 const CATEGORIES = ['Bearings & Belts', 'Electrical', 'General Hardware', 'Hydraulic', 'Mechanical', 'Pneumatic', 'Other']
 
+const EMPTY_FORM = {
+  name: '', contact_person: '', phone: '', alternate_phone: '',
+  address: '', gst_number: '', category: '', category_other: '', notes: '',
+}
+
+function phoneDigitsForInput(phone) {
+  return String(phone || '').replace(/^\+91/, '').replace(/\s/g, '')
+}
+
+function formFromSupplier(s) {
+  const cat = s.category || ''
+  const known = CATEGORIES.includes(cat)
+  return {
+    name: s.name || '',
+    contact_person: s.contact_person || '',
+    phone: phoneDigitsForInput(s.phone),
+    alternate_phone: s.alternate_phone || '',
+    address: s.address || '',
+    gst_number: s.gst_number || '',
+    category: known ? cat : (cat ? 'Other' : ''),
+    category_other: known ? '' : cat,
+    notes: s.notes || '',
+  }
+}
+
 export default function SparePartsSuppliersPage() {
   const { plant } = useAuth()
-    const [suppliers, setSuppliers] = useState([])
+  const [suppliers, setSuppliers] = useState([])
   const [filtered, setFiltered] = useState([])
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState('')
-  const [showAddModal, setShowAddModal] = useState(false)
+  const [showModal, setShowModal] = useState(false)
+  const [editingId, setEditingId] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [locating, setLocating] = useState(false)
-  const [formData, setFormData] = useState({
-    name: '', contact_person: '', phone: '', alternate_phone: '',
-    address: '', gst_number: '', category: '', category_other: '', notes: ''
-  })
+  const [formData, setFormData] = useState(EMPTY_FORM)
 
   useEffect(() => { if (plant?.org_id) fetchSuppliers() }, [plant]) // eslint-disable-line
 
@@ -59,7 +82,25 @@ export default function SparePartsSuppliersPage() {
     )
   }
 
-  async function handleAdd() {
+  function openAdd() {
+    setEditingId(null)
+    setFormData(EMPTY_FORM)
+    setShowModal(true)
+  }
+
+  function openEdit(supplier) {
+    setEditingId(supplier.id)
+    setFormData(formFromSupplier(supplier))
+    setShowModal(true)
+  }
+
+  function closeModal() {
+    setShowModal(false)
+    setEditingId(null)
+    setFormData(EMPTY_FORM)
+  }
+
+  async function handleSave() {
     if (submitting) return
     if (!formData.name.trim()) { showToast('Supplier name is required', 'error'); return }
     if (!formData.category) { showToast('Category is required', 'error'); return }
@@ -72,8 +113,7 @@ export default function SparePartsSuppliersPage() {
       setSubmitting(true)
       const phoneVal = '+91' + formData.phone.replace(/^\+91/, '').trim()
       const finalCategory = formData.category === 'Other' ? formData.category_other.trim() : formData.category
-      const { data, error } = await supabase.from('spare_parts_suppliers').insert([{
-        org_id: plant.org_id,
+      const payload = {
         name: formData.name.trim(),
         contact_person: formData.contact_person.trim(),
         phone: phoneVal,
@@ -82,14 +122,27 @@ export default function SparePartsSuppliersPage() {
         gst_number: formData.gst_number.trim(),
         category: finalCategory,
         notes: formData.notes.trim() || null,
-        is_active: true,
-      }]).select()
-      if (error) throw error
-      setSuppliers(prev => [...prev, data[0]])
-      setFormData({ name: '', contact_person: '', phone: '', alternate_phone: '', address: '', gst_number: '', category: '', category_other: '', notes: '' })
-      setShowAddModal(false)
-      showToast('Supplier added', 'success')
-    } catch { showToast('Failed to add supplier', 'error') } finally { setSubmitting(false) }
+      }
+      if (editingId) {
+        const { data, error } = await supabase.from('spare_parts_suppliers').update(payload).eq('id', editingId).select()
+        if (error) throw error
+        const updated = data?.[0]
+        if (updated) setSuppliers(prev => prev.map(s => s.id === editingId ? updated : s))
+        showToast('Supplier updated', 'success')
+      } else {
+        const { data, error } = await supabase.from('spare_parts_suppliers').insert([{
+          org_id: plant.org_id,
+          ...payload,
+          is_active: true,
+        }]).select()
+        if (error) throw error
+        setSuppliers(prev => [...prev, data[0]])
+        showToast('Supplier added', 'success')
+      }
+      closeModal()
+    } catch (err) {
+      showToast(err?.message || (editingId ? 'Failed to update supplier' : 'Failed to add supplier'), 'error')
+    } finally { setSubmitting(false) }
   }
 
   const inputStyle = { width: '100%', padding: '10px 12px', borderRadius: 12, border: '1.5px solid #e5ddd0', background: '#fefae0', fontSize: 14, outline: 'none', boxSizing: 'border-box' }
@@ -124,19 +177,23 @@ export default function SparePartsSuppliersPage() {
         ) : (
           <div style={{ background: '#fff', borderRadius: 12, border: '1.5px solid #e5ddd0', overflow: 'hidden' }}>
             {filtered.map((s, idx) => (
-              <div key={s.id} style={{ borderTop: idx > 0 ? '1px solid #f0ebe0' : 'none', display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px' }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: '#2c2c2c', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</div>
-                  <div style={{ fontSize: 10, color: '#8a8d7a', marginTop: 1 }}>
-                    {s.category || 'General'}{s.contact_person ? ` · ${s.contact_person}` : ''}
+              <div key={s.id} style={{ borderTop: idx > 0 ? '1px solid #f0ebe0' : 'none', display: 'flex', alignItems: 'center', gap: 8, padding: '4px 4px 4px 12px' }}>
+                <button type="button" onClick={() => openEdit(s)} aria-label={`Open ${s.name} details`}
+                  style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '8px 8px 8px 0', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left' }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#2c2c2c', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</div>
+                    <div style={{ fontSize: 10, color: '#8a8d7a', marginTop: 1 }}>
+                      {s.category || 'General'}{s.contact_person ? ` · ${s.contact_person}` : ''}
+                    </div>
                   </div>
-                </div>
+                  <ChevronRight size={16} style={{ color: '#b5b8a8', flexShrink: 0 }} />
+                </button>
                 {s.phone && (
-                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                    <button onClick={() => { window.location.href = `tel:${s.phone}` }} style={{ width: 34, height: 34, borderRadius: 8, background: '#e8f0ec', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <div style={{ display: 'flex', gap: 6, flexShrink: 0, paddingRight: 8 }}>
+                    <button type="button" aria-label={`Call ${s.name}`} onClick={() => { window.location.href = `tel:${s.phone}` }} style={{ width: 34, height: 34, borderRadius: 8, background: '#e8f0ec', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                       <Phone size={14} style={{ color: '#2d6a4f' }} />
                     </button>
-                    <button onClick={() => { window.location.href = `sms:${s.phone}` }} style={{ width: 34, height: 34, borderRadius: 8, background: '#EEF2FF', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <button type="button" aria-label={`Message ${s.name}`} onClick={() => { window.location.href = `sms:${s.phone}` }} style={{ width: 34, height: 34, borderRadius: 8, background: '#EEF2FF', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                       <MessageSquare size={14} style={{ color: '#2563EB' }} />
                     </button>
                   </div>
@@ -148,11 +205,11 @@ export default function SparePartsSuppliersPage() {
       </div>
 
       {/* FAB */}
-      <button onClick={() => setShowAddModal(true)} style={{ position: 'fixed', bottom: 88, right: 20, width: 56, height: 56, borderRadius: '50%', background: '#2d6a4f', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 16px rgba(45,106,79,0.35)', zIndex: 50 }} title="Add Supplier">
+      <button type="button" onClick={openAdd} style={{ position: 'fixed', bottom: 88, right: 20, width: 56, height: 56, borderRadius: '50%', background: '#2d6a4f', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 16px rgba(45,106,79,0.35)', zIndex: 50 }} title="Add Supplier">
         <Plus size={24} strokeWidth={2.5} />
       </button>
 
-      <Modal isOpen={showAddModal} onClose={() => setShowAddModal(false)} title="Add Parts Supplier">
+      <Modal isOpen={showModal} onClose={closeModal} title={editingId ? 'Edit Parts Supplier' : 'Add Parts Supplier'}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div>
             <label style={labelStyle}>Supplier Name {req}</label>
@@ -204,9 +261,9 @@ export default function SparePartsSuppliersPage() {
             <textarea value={formData.notes} onChange={e => setFormData({ ...formData, notes: e.target.value })} placeholder="Any additional notes" rows={2} style={{ ...inputStyle, resize: 'none' }} />
           </div>
           <div style={{ display: 'flex', gap: 8, paddingTop: 8 }}>
-            <button onClick={() => setShowAddModal(false)} style={{ flex: 1, padding: '10px 0', background: '#f3f4f6', color: '#2c2c2c', borderRadius: 8, fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer' }}>Cancel</button>
-            <button onClick={handleAdd} disabled={submitting} style={{ flex: 1, padding: '10px 0', background: '#2d6a4f', color: 'white', borderRadius: 8, fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer', opacity: submitting ? 0.6 : 1 }}>
-              {submitting ? 'Adding...' : 'Add Supplier'}
+            <button type="button" onClick={closeModal} style={{ flex: 1, padding: '10px 0', background: '#f3f4f6', color: '#2c2c2c', borderRadius: 8, fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer' }}>Cancel</button>
+            <button type="button" onClick={handleSave} disabled={submitting} style={{ flex: 1, padding: '10px 0', background: '#2d6a4f', color: 'white', borderRadius: 8, fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer', opacity: submitting ? 0.6 : 1 }}>
+              {submitting ? (editingId ? 'Saving...' : 'Adding...') : (editingId ? 'Save Changes' : 'Add Supplier')}
             </button>
           </div>
         </div>
