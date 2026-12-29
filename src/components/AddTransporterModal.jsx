@@ -2,7 +2,8 @@ import { useState } from 'react'
 import Modal from './Modal'
 import { supabase } from '../lib/supabase'
 import { showToast } from './Toast'
-import { VEHICLE_TYPES, normalizePhone } from '../lib/vehicleTypes'
+import { VEHICLE_TYPES } from '../lib/vehicleTypes'
+import { validateIndianMobile } from '../lib/indianMobile'
 
 const inputStyle = { width: '100%', padding: '10px 12px', borderRadius: 12, border: '1.5px solid #e5ddd0', background: '#fefae0', fontSize: 14, color: '#2c2c2c', outline: 'none', boxSizing: 'border-box' }
 const labelStyle = { display: 'block', fontSize: 11, fontWeight: 600, color: '#8a8d7a', marginBottom: 6 }
@@ -20,11 +21,12 @@ export default function AddTransporterModal({ isOpen, onClose, orgId, onAdded })
   async function handleSubmit() {
     if (!orgId) { showToast('Organization context missing. Please reload.', 'error'); return }
     if (!form.name.trim()) { showToast('Transporter name is required', 'error'); return }
-    if (!form.phone.trim()) { showToast('Phone number is required', 'error'); return }
+    const phoneCheck = validateIndianMobile(form.phone)
+    if (!phoneCheck.ok) { showToast(phoneCheck.message, 'error'); return }
     if (submitting) return
     setSubmitting(true)
     try {
-      const phone = normalizePhone(form.phone)
+      const phone = phoneCheck.e164
       const { data: existing } = await supabase
         .from('transporters')
         .select('id, name')
@@ -83,8 +85,11 @@ export default function AddTransporterModal({ isOpen, onClose, orgId, onAdded })
           <input type="text" placeholder="e.g., Umesh Yadav" value={form.name} onChange={e => set('name', e.target.value)} style={inputStyle} />
         </div>
         <div>
-          <label style={labelStyle}>Phone Number <span style={{ color: '#d32f2f' }}>*</span></label>
-          <input type="tel" placeholder="e.g., 9876543210" value={form.phone} onChange={e => set('phone', e.target.value)} style={inputStyle} />
+          <label style={labelStyle}>Vehicle owner phone <span style={{ color: '#d32f2f' }}>*</span></label>
+          <div style={{ display: 'flex' }}>
+            <span style={{ padding: '10px 8px 10px 12px', background: '#e8f0ec', borderRadius: '12px 0 0 12px', border: '1.5px solid #e5ddd0', borderRight: 'none', fontSize: 14, color: '#2d6a4f', fontWeight: 600 }}>+91</span>
+            <input type="tel" inputMode="numeric" placeholder="10-digit mobile" value={form.phone} onChange={e => set('phone', e.target.value)} aria-label="Vehicle owner phone" style={{ ...inputStyle, borderRadius: '0 12px 12px 0' }} />
+          </div>
         </div>
         <div>
           <label style={labelStyle}>Address</label>

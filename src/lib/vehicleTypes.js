@@ -1,3 +1,5 @@
+import { indianMobileDigits } from './indianMobile'
+
 export const VEHICLE_TYPES = ['Tractor', 'Truck', 'Hywa', 'Pickup', 'Trolley', 'Mini Truck', 'Three Wheeler', 'Other']
 
 export function vehicleSummary(vehicles) {
@@ -11,7 +13,7 @@ export function vehicleSummary(vehicles) {
 }
 
 export function normalizePhone(raw) {
-  const digits = String(raw || '').replace(/^\+91/, '').replace(/\D/g, '')
+  const digits = indianMobileDigits(raw)
   if (!digits) return ''
   return '+91' + digits
 }
