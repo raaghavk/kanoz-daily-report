@@ -6,6 +6,12 @@ import { showToast } from '../../components/Toast'
 import PageHeader from '../../components/PageHeader'
 import { Loader2, AlertTriangle } from 'lucide-react'
 import { getLocalDate } from '../../lib/dateUtils'
+import {
+  loadPartMachineIds,
+  loadPlantMachines,
+  orderMachinesForUsage,
+  usagePreselectMachineId,
+} from '../../lib/sparePartsMachines'
 
 export default function IssuePartPage() {
   const { plant } = useAuth()
@@ -25,6 +31,8 @@ export default function IssuePartPage() {
     issued_to: '',
     notes: '',
   })
+  const [plantMachines, setPlantMachines] = useState([])
+  const [partMachineIds, setPartMachineIds] = useState([])
 
   const PURPOSES = ['Breakdown Repair', 'New Installation', 'Other', 'Preventive Maintenance', 'Scheduled Replacement']
 
@@ -39,8 +47,27 @@ export default function IssuePartPage() {
       const { data: partsData } = await supabase.from('spare_parts').select('id, name, unit, category, brand').eq('org_id', plant.org_id).eq('is_active', true).order('name')
       const defaultPlantId = plant.id || ''
       setSelectedPlantId(defaultPlantId)
+      const machines = await loadPlantMachines(supabase, defaultPlantId).catch(() => [])
+      setPlantMachines(machines)
       await computeStockForPlant(partsData || [], defaultPlantId)
+      if (preselectedPartId && defaultPlantId) {
+        const ids = await loadPartMachineIds(supabase, { plantId: defaultPlantId, partId: preselectedPartId }).catch(() => [])
+        setPartMachineIds(ids)
+        const pre = usagePreselectMachineId(ids)
+        const name = pre ? (machines.find(m => m.id === pre)?.name || '') : ''
+        if (name) setFormData(prev => ({ ...prev, machine_name: name }))
+      }
     } catch { showToast('Failed to load parts', 'error') } finally { setLoadingData(false) }
+  }
+
+  async function onPartChange(partId) {
+    const ids = partId && selectedPlantId
+      ? await loadPartMachineIds(supabase, { plantId: selectedPlantId, partId }).catch(() => [])
+      : []
+    setPartMachineIds(ids)
+    const pre = usagePreselectMachineId(ids)
+    const name = pre ? (plantMachines.find(m => m.id === pre)?.name || '') : ''
+    setFormData(prev => ({ ...prev, part_id: partId, machine_name: name }))
   }
 
   async function recomputeStock() {
@@ -146,7 +173,7 @@ export default function IssuePartPage() {
           <div style={{ fontSize: 12, fontWeight: 700, color: '#2d6a4f', textTransform: 'uppercase', letterSpacing: 0.5 }}>Which Part?</div>
           <div>
             <label style={labelStyle}>Part <span style={{ color: '#d32f2f' }}>*</span></label>
-            <select value={formData.part_id} onChange={e => setFormData({ ...formData, part_id: e.target.value })} style={{ ...inputStyle, color: formData.part_id ? '#2c2c2c' : '#8a8d7a' }}>
+            <select value={formData.part_id} onChange={e => onPartChange(e.target.value)} style={{ ...inputStyle, color: formData.part_id ? '#2c2c2c' : '#8a8d7a' }}>
               <option value="">Select part</option>
               {parts.map(p => <option key={p.id} value={p.id}>{p.name} — {p.current_stock} {p.unit} in stock</option>)}
             </select>
@@ -172,7 +199,23 @@ export default function IssuePartPage() {
           <div style={{ fontSize: 12, fontWeight: 700, color: '#2d6a4f', textTransform: 'uppercase', letterSpacing: 0.5 }}>Where & Why?</div>
           <div>
             <label style={labelStyle}>Machine / Equipment</label>
-            <input type="text" value={formData.machine_name} onChange={e => setFormData({ ...formData, machine_name: e.target.value })} placeholder="e.g., Crusher, Conveyor Belt, Machine 1" style={inputStyle} />
+            {plantMachines.length === 0 ? (
+              <div style={{ fontSize: 12, color: '#8a8d7a', background: '#f7f4ea', borderRadius: 10, padding: '10px 12px', lineHeight: 1.4 }}>
+                No active machines in Plant Settings for this plant.
+              </div>
+            ) : (
+              <select
+                aria-label="Machine / Equipment"
+                value={formData.machine_name}
+                onChange={e => setFormData({ ...formData, machine_name: e.target.value })}
+                style={{ ...inputStyle, color: formData.machine_name ? '#2c2c2c' : '#8a8d7a' }}
+              >
+                <option value="">Select machine</option>
+                {orderMachinesForUsage(plantMachines, partMachineIds).map(m => (
+                  <option key={m.id} value={m.name}>{m.name}</option>
+                ))}
+              </select>
+            )}
           </div>
           <div>
             <label style={labelStyle}>Purpose</label>

@@ -54,4 +54,12 @@ describe('Modal', () => {
     render(<Modal isOpen={true} onClose={() => {}}><p>x</p></Modal>)
     expect(document.body.style.overflow).toBe('hidden')
   })
+
+  it('caps sheet width so desktop does not overflow the save row', () => {
+    render(<Modal isOpen={true} onClose={() => {}} title="Add New Part"><p>x</p></Modal>)
+    const sheet = screen.getByText('Add New Part').parentElement
+    expect(sheet.style.maxWidth).toBe('480px')
+    expect(sheet.style.overflowX).toBe('hidden')
+    expect(sheet.style.boxSizing).toBe('border-box')
+  })
 })

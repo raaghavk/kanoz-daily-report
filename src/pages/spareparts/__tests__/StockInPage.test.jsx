@@ -207,4 +207,22 @@ describe('StockInPage load and save errors', () => {
       expect(insertCalls).toBe(2)
     })
   })
+
+  it('shows machine checkboxes and expected life hours on Add New Part', async () => {
+    mockLoad()
+    supabase.from.mockImplementation((table) => {
+      if (table === 'spare_parts') return chain({ data: [part], error: null })
+      if (table === 'spare_parts_suppliers') return chain({ data: [supplier], error: null })
+      if (table === 'plants') return chain({ data: [{ id: 'p1', name: 'Prayagraj' }], error: null })
+      if (table === 'machines') return chain({ data: [{ id: 'm1', name: 'Hammer Mill' }], error: null })
+      return chain({ data: [], error: null })
+    })
+    renderPage()
+    expect(await screen.findByText(/upload bill pdf \/ photo/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /add new part/i }))
+    expect(await screen.findByRole('heading', { name: 'Add New Part' })).toBeInTheDocument()
+    expect(await screen.findByRole('checkbox', { name: 'Hammer Mill' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Expected life in hours')).toBeInTheDocument()
+    expect(screen.getByText(/optional, hours/i)).toBeInTheDocument()
+  })
 })
