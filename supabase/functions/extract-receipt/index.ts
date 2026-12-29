@@ -1,7 +1,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, jsonResponse, requireCaller } from '../_shared/callerAuth.ts'
+import { resolveStorageFetchUrl } from '../_shared/storageImageUrl.js'
 
-// extract-receipt — OCR via Gemini. Requires JWT and only fetches images from our Storage bucket.
+// extract-receipt — OCR via Gemini. Requires a signed-in employee JWT
+// (gateway verify_jwt + requireCaller) and only fetches this project's Storage objects.
 
 type DocumentType = 'katta_parchi' | 'diesel_receipt' | 'spare_parts_bill';
 
@@ -11,19 +13,8 @@ function json(body: unknown, status = 200): Response {
   return jsonResponse(body, status);
 }
 
-function isAllowedImageUrl(imageUrl: string): boolean {
-  let parsed: URL
-  try { parsed = new URL(imageUrl) } catch { return false }
-  if (parsed.protocol !== 'https:') return false
-  const host = parsed.hostname.toLowerCase()
-  if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local')) return false
-  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|169\.254\.)/.test(host)) return false
-  const supabaseUrl = Deno.env.get('SUPABASE_URL') || ''
-  let allowedHost = ''
-  try { allowedHost = new URL(supabaseUrl).hostname.toLowerCase() } catch { /* ignore */ }
-  if (allowedHost && host === allowedHost) return true
-  if (host.endsWith('.supabase.co') && parsed.pathname.includes('/storage/v1/object/')) return true
-  return false
+function resolveImageFetchUrl(imageUrl: string): string | null {
+  return resolveStorageFetchUrl(imageUrl, Deno.env.get('SUPABASE_URL') || '')
 }
 
 function getPromptForType(type: DocumentType): string {
@@ -158,7 +149,8 @@ Deno.serve(async (req: Request) => {
     if (type !== 'katta_parchi' && type !== 'diesel_receipt' && type !== 'spare_parts_bill') {
       return json({ success: false, error: 'Invalid type. Must be katta_parchi, diesel_receipt, or spare_parts_bill' }, 400);
     }
-    if (!isAllowedImageUrl(imageUrl)) {
+    const fetchUrl = resolveImageFetchUrl(imageUrl)
+    if (!fetchUrl) {
       return json({ success: false, error: 'imageUrl must be a HTTPS object in this project\'s Storage' }, 400);
     }
 
@@ -167,7 +159,7 @@ Deno.serve(async (req: Request) => {
       return json({ success: false, error: 'GEMINI_API_KEY not configured. Add it in Supabase Dashboard → Edge Functions → Secrets.' }, 500);
     }
 
-    const { base64, mimeType } = await fetchImage(imageUrl);
+    const { base64, mimeType } = await fetchImage(fetchUrl);
     const extracted = await extractWithGemini(base64, mimeType, type, apiKey);
 
     return json({ success: true, data: extracted });
