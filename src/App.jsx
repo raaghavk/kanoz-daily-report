@@ -42,7 +42,9 @@ const StockInPage = lazy(() => import('./pages/spareparts/StockInPage'))
 const IssuePartPage = lazy(() => import('./pages/spareparts/IssuePartPage'))
 const PartDetailPage = lazy(() => import('./pages/spareparts/PartDetailPage'))
 const SparePartsPurchaseHistoryPage = lazy(() => import('./pages/spareparts/SparePartsPurchaseHistoryPage'))
+const SparePartsPurchaseDetailPage = lazy(() => import('./pages/spareparts/SparePartsPurchaseDetailPage'))
 const SparePartsUsageHistoryPage = lazy(() => import('./pages/spareparts/SparePartsUsageHistoryPage'))
+const SparePartsUsageDetailPage = lazy(() => import('./pages/spareparts/SparePartsUsageDetailPage'))
 const ReorderRequestsPage = lazy(() => import('./pages/spareparts/ReorderRequestsPage'))
 const TasksPage = lazy(() => import('./pages/tasks/TasksPage'))
 const AttendancePage = lazy(() => import('./pages/attendance/AttendancePage'))
@@ -160,7 +162,9 @@ export default function App() {
         <Route path="spare-parts/stock-in" element={<PermissionGuard action="create_spare_parts"><StockInPage /></PermissionGuard>} />
         <Route path="spare-parts/issue" element={<PermissionGuard action="create_spare_parts"><IssuePartPage /></PermissionGuard>} />
         <Route path="spare-parts/purchase-history" element={<PermissionGuard action="view_spare_parts"><SparePartsPurchaseHistoryPage /></PermissionGuard>} />
+        <Route path="spare-parts/purchase-history/:id" element={<PermissionGuard action="view_spare_parts"><SparePartsPurchaseDetailPage /></PermissionGuard>} />
         <Route path="spare-parts/usage-history" element={<PermissionGuard action="view_spare_parts"><SparePartsUsageHistoryPage /></PermissionGuard>} />
+        <Route path="spare-parts/usage-history/:id" element={<PermissionGuard action="view_spare_parts"><SparePartsUsageDetailPage /></PermissionGuard>} />
         <Route path="spare-parts/reorder" element={<PermissionGuard action="view_spare_parts"><ReorderRequestsPage /></PermissionGuard>} />
         <Route path="assets" element={<PermissionGuard action="view_spare_parts"><AssetsHome /></PermissionGuard>} />
         <Route path="assets/catalogue" element={<PermissionGuard action="view_spare_parts"><AssetCatalogue /></PermissionGuard>} />

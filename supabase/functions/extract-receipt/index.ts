@@ -1,9 +1,11 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, jsonResponse, requireCaller } from '../_shared/callerAuth.ts'
+import { resolveStorageFetchUrl } from '../_shared/storageImageUrl.js'
 
-// extract-receipt — OCR via Gemini. Requires JWT and only fetches images from our Storage bucket.
+// extract-receipt — OCR via Gemini. Requires a signed-in employee JWT
+// (gateway verify_jwt + requireCaller) and only fetches this project's Storage objects.
 
-type DocumentType = 'katta_parchi' | 'diesel_receipt';
+type DocumentType = 'katta_parchi' | 'diesel_receipt' | 'spare_parts_bill';
 
 const CORS = corsHeaders;
 
@@ -11,22 +13,29 @@ function json(body: unknown, status = 200): Response {
   return jsonResponse(body, status);
 }
 
-function isAllowedImageUrl(imageUrl: string): boolean {
-  let parsed: URL
-  try { parsed = new URL(imageUrl) } catch { return false }
-  if (parsed.protocol !== 'https:') return false
-  const host = parsed.hostname.toLowerCase()
-  if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local')) return false
-  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|169\.254\.)/.test(host)) return false
-  const supabaseUrl = Deno.env.get('SUPABASE_URL') || ''
-  let allowedHost = ''
-  try { allowedHost = new URL(supabaseUrl).hostname.toLowerCase() } catch { /* ignore */ }
-  if (allowedHost && host === allowedHost) return true
-  if (host.endsWith('.supabase.co') && parsed.pathname.includes('/storage/v1/object/')) return true
-  return false
+function resolveImageFetchUrl(imageUrl: string): string | null {
+  return resolveStorageFetchUrl(imageUrl, Deno.env.get('SUPABASE_URL') || '')
 }
 
 function getPromptForType(type: DocumentType): string {
+  if (type === 'spare_parts_bill') {
+    return `You are an OCR expert analyzing Indian GST tax invoices for industrial spare parts (bearings, flanges, seals, roller shells, filters, etc.). Text is English, often with Hindi company names.
+
+Extract:
+- supplier_name: seller / "from" company name (not the buyer)
+- invoice_number: invoice / bill / tax invoice number
+- invoice_date: date as YYYY-MM-DD. Indian invoices often use DD/MM/YYYY or DD-MM-YYYY. Two-digit year 26 = 2026.
+- gst_percent: IGST or GST rate as a number (e.g. 18). If mixed rates, use the rate that applies to most line items. Null if not printed.
+- igst_percent: same as gst_percent if only IGST is shown
+- freight_amount: "Freight on sales" / freight / transport charges as a number, excluding GST. 0 if none.
+- items: array of line items that are actual parts/goods (NOT freight, NOT GST/IGST, NOT round-off). Each item:
+  - name: part description as printed
+  - quantity: numeric qty
+  - rate: rate per unit (not the line total)
+  - amount: line amount before tax if printed
+
+Return ONLY valid JSON with exactly these keys. Use null for anything not readable. Numbers must be plain numbers, not strings. items must be an array (empty if none readable).`;
+  }
   if (type === 'katta_parchi') {
     return `You are an OCR expert analyzing Indian weighbridge slips (kanta parchi / dharam kanta slip). Text is a Hindi/English mix, often printed by dot-matrix printers, sometimes handwritten, sometimes photographed at an angle.
 
@@ -137,10 +146,11 @@ Deno.serve(async (req: Request) => {
     const { imageUrl, type } = await req.json() as { imageUrl?: string; type?: DocumentType };
 
     if (!imageUrl || !type) return json({ success: false, error: 'Missing imageUrl or type' }, 400);
-    if (type !== 'katta_parchi' && type !== 'diesel_receipt') {
-      return json({ success: false, error: 'Invalid type. Must be katta_parchi or diesel_receipt' }, 400);
+    if (type !== 'katta_parchi' && type !== 'diesel_receipt' && type !== 'spare_parts_bill') {
+      return json({ success: false, error: 'Invalid type. Must be katta_parchi, diesel_receipt, or spare_parts_bill' }, 400);
     }
-    if (!isAllowedImageUrl(imageUrl)) {
+    const fetchUrl = resolveImageFetchUrl(imageUrl)
+    if (!fetchUrl) {
       return json({ success: false, error: 'imageUrl must be a HTTPS object in this project\'s Storage' }, 400);
     }
 
@@ -149,7 +159,7 @@ Deno.serve(async (req: Request) => {
       return json({ success: false, error: 'GEMINI_API_KEY not configured. Add it in Supabase Dashboard → Edge Functions → Secrets.' }, 500);
     }
 
-    const { base64, mimeType } = await fetchImage(imageUrl);
+    const { base64, mimeType } = await fetchImage(fetchUrl);
     const extracted = await extractWithGemini(base64, mimeType, type, apiKey);
 
     return json({ success: true, data: extracted });
