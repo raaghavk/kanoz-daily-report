@@ -5,6 +5,7 @@ import { supabase } from '../../lib/supabase'
 import { showToast } from '../../components/Toast'
 import PageHeader from '../../components/PageHeader'
 import { Loader2, Package, AlertTriangle, ArrowDownCircle, ArrowUpCircle, Building2, Pencil, Check, X } from 'lucide-react'
+import { usageMachineLabel } from '../../lib/machines'
 
 export default function PartDetailPage() {
   const { plant, employee } = useAuth()
@@ -27,7 +28,7 @@ export default function PartDetailPage() {
       const [partRes, purchasesRes, usageRes, plantsRes, configRes] = await Promise.all([
         supabase.from('spare_parts').select('*').eq('id', id).single(),
         supabase.from('spare_parts_purchases').select('*, spare_parts_suppliers(name), plants(name)').eq('part_id', id).order('purchase_date', { ascending: false }),
-        supabase.from('spare_parts_usage').select('*, plants(name)').eq('part_id', id).order('usage_date', { ascending: false }),
+        supabase.from('spare_parts_usage').select('*, plants(name), machines(name)').eq('part_id', id).order('usage_date', { ascending: false }),
         supabase.from('plants').select('id, name').eq('org_id', plant.org_id).eq('is_active', true).order('name'),
         supabase.from('spare_parts_plant_config').select('plant_id, min_stock_level').eq('part_id', id),
       ])
@@ -113,7 +114,7 @@ export default function PartDetailPage() {
   // Merge purchases + usages into a single timeline
   const timeline = [
     ...purchases.map(p => ({ type: 'in', date: p.purchase_date, qty: p.quantity, label: p.spare_parts_suppliers?.name || 'Unknown supplier', sub: [p.plants?.name, p.bill_number ? `Bill: ${p.bill_number}` : ''].filter(Boolean).join(' · '), amount: p.total_amount, id: p.id })),
-    ...usages.map(u => ({ type: 'out', date: u.usage_date, qty: u.quantity, label: u.machine_name || 'General use', sub: [u.plants?.name, u.purpose].filter(Boolean).join(' · '), issued: u.issued_to, id: u.id })),
+    ...usages.map(u => ({ type: 'out', date: u.usage_date, qty: u.quantity, label: usageMachineLabel(u) || 'General use', sub: [u.plants?.name, u.purpose].filter(Boolean).join(' · '), issued: u.issued_to, id: u.id })),
   ].sort((a, b) => new Date(b.date) - new Date(a.date))
 
   function fmt(dateStr) {

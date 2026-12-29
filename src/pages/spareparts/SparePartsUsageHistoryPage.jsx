@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import PageHeader from '../../components/PageHeader'
 import { Loader2, Download } from 'lucide-react'
+import { usageMachineLabel } from '../../lib/machines'
 export default function SparePartsUsageHistoryPage() {
   const { plant } = useAuth()
     const [records, setRecords] = useState([])
@@ -24,7 +25,7 @@ export default function SparePartsUsageHistoryPage() {
 
       const { data, error } = await supabase
         .from('spare_parts_usage')
-        .select('id, usage_date, quantity, machine_name, purpose, issued_to, notes, part_id, spare_parts(name, unit, brand, category)')
+        .select('id, usage_date, quantity, machine_name, machine_id, purpose, issued_to, notes, part_id, spare_parts(name, unit, brand, category), machines(name)')
         .eq('plant_id', plant.id)
         .gte('usage_date', from)
         .lte('usage_date', to)
@@ -44,7 +45,7 @@ export default function SparePartsUsageHistoryPage() {
       r.spare_parts?.category || '',
       r.quantity,
       r.spare_parts?.unit || '',
-      r.machine_name || '',
+      usageMachineLabel(r),
       r.purpose || '',
       r.issued_to || '',
     ])
@@ -119,7 +120,7 @@ export default function SparePartsUsageHistoryPage() {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 700, color: '#2c2c2c' }}>{r.spare_parts?.name || '—'}</div>
                   <div style={{ fontSize: 11, color: '#8a8d7a', marginTop: 2 }}>
-                    {r.machine_name ? `${r.machine_name} · ` : ''}{r.purpose || 'No purpose'}{r.issued_to ? ` · ${r.issued_to}` : ''}
+                    {usageMachineLabel(r) ? `${usageMachineLabel(r)} · ` : ''}{r.purpose || 'No purpose'}{r.issued_to ? ` · ${r.issued_to}` : ''}
                   </div>
                   <div style={{ fontSize: 11, color: '#8a8d7a', marginTop: 1 }}>{fmtDate(r.usage_date)}</div>
                 </div>
