@@ -70,8 +70,12 @@ export default function Modal({ isOpen, onClose, title, children }) {
         tabIndex={-1}
         style={{
           width: '100%',
+          maxWidth: 480,
+          margin: '0 auto',
           maxHeight: '90%',
           overflowY: 'auto',
+          overflowX: 'hidden',
+          boxSizing: 'border-box',
           background: '#FFFFFF',
           borderRadius: '20px 20px 0 0',
           padding: '20px 16px 30px',

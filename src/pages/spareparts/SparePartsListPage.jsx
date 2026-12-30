@@ -7,6 +7,8 @@ import Modal from '../../components/Modal'
 import PageHeader from '../../components/PageHeader'
 import { Search, Plus, Package, AlertTriangle, Loader2, AlertCircle, ChevronRight } from 'lucide-react'
 import { getBrands, saveCustomBrand } from '../../lib/brands'
+import MachineCheckboxList from '../../components/MachineCheckboxList'
+import { loadPlantMachines, parseExpectedLifeHours, savePartMachines } from '../../lib/sparePartsMachines'
 
 export default function SparePartsListPage() {
   const { plant } = useAuth()
@@ -18,13 +20,18 @@ export default function SparePartsListPage() {
   const [filterLow, setFilterLow] = useState(false)
   const [showAddModal, setShowAddModal] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const [formData, setFormData] = useState({ name: '', part_number: '', brand: '', brand_other: '', category: '', category_other: '', unit: 'pcs', notes: '' })
+  const [formData, setFormData] = useState({ name: '', part_number: '', brand: '', brand_other: '', category: '', category_other: '', unit: 'pcs', notes: '', expected_life_hours: '', machine_ids: [] })
+  const [plantMachines, setPlantMachines] = useState([])
 
   const CATEGORIES = ['Bearing', 'Belt', 'Coupling', 'Electrical', 'Fasteners', 'Filter', 'Gearbox', 'Hydraulic', 'Motor', 'Pneumatic', 'Sensor', 'Other']
   const UNITS = ['kg', 'litres', 'metres', 'pair', 'pcs', 'set']
   const [brands, setBrands] = useState(() => getBrands())
 
   useEffect(() => { if (plant?.org_id) fetchParts() }, [plant]) // eslint-disable-line
+  useEffect(() => {
+    if (!plant?.id) return
+    loadPlantMachines(supabase, plant.id).then(setPlantMachines).catch(() => setPlantMachines([]))
+  }, [plant?.id])
 
   useEffect(() => {
     let list = parts
@@ -71,6 +78,8 @@ export default function SparePartsListPage() {
     if (!formData.category) { showToast('Category is required', 'error'); return }
     if (formData.category === 'Other' && !formData.category_other.trim()) { showToast('Please specify the category', 'error'); return }
     if (!formData.unit) { showToast('Unit is required', 'error'); return }
+    const life = parseExpectedLifeHours(formData.expected_life_hours)
+    if (life.error) { showToast(life.error, 'error'); return }
     const finalCategory = formData.category === 'Other' ? formData.category_other.trim() : formData.category
     const finalBrand = formData.brand === 'Other' ? formData.brand_other.trim() : formData.brand
     try {
@@ -83,15 +92,24 @@ export default function SparePartsListPage() {
         category: finalCategory,
         unit: formData.unit,
         notes: formData.notes.trim() || null,
+        expected_life_hours: life.hours,
         is_active: true,
       }]).select()
       if (error) throw error
+      if (formData.machine_ids.length && plant?.id) {
+        await savePartMachines(supabase, {
+          orgId: plant.org_id,
+          plantId: plant.id,
+          partId: data[0].id,
+          machineIds: formData.machine_ids,
+        })
+      }
       if (formData.brand === 'Other') {
         saveCustomBrand(finalBrand)
         setBrands(getBrands())
       }
       setParts(prev => [...prev, { ...data[0], current_stock: 0, plant_min: null }])
-      setFormData({ name: '', part_number: '', brand: '', brand_other: '', category: '', category_other: '', unit: 'pcs', notes: '' })
+      setFormData({ name: '', part_number: '', brand: '', brand_other: '', category: '', category_other: '', unit: 'pcs', notes: '', expected_life_hours: '', machine_ids: [] })
       setShowAddModal(false)
       showToast('Part added', 'success')
     } catch { showToast('Failed to add part', 'error') } finally { setSubmitting(false) }
@@ -99,7 +117,7 @@ export default function SparePartsListPage() {
 
   const lowCount = parts.filter(p => p.plant_min != null && p.current_stock <= p.plant_min).length
 
-  const inputStyle = { width: '100%', padding: '10px 12px', borderRadius: 12, border: '1.5px solid #e5ddd0', background: '#fefae0', fontSize: 14, outline: 'none', boxSizing: 'border-box' }
+  const inputStyle = { width: '100%', maxWidth: '100%', padding: '10px 12px', borderRadius: 12, border: '1.5px solid #e5ddd0', background: '#fefae0', fontSize: 14, outline: 'none', boxSizing: 'border-box' }
   const labelStyle = { display: 'block', fontSize: 11, fontWeight: 600, color: '#8a8d7a', marginBottom: 6 }
 
   return (
@@ -194,15 +212,15 @@ export default function SparePartsListPage() {
               <input type="text" value={formData.brand_other} onChange={e => setFormData({ ...formData, brand_other: e.target.value })} placeholder="e.g., Kirloskar, Greaves..." style={inputStyle} autoFocus />
             </div>
           )}
-          <div style={{ display: 'flex', gap: 10 }}>
-            <div style={{ flex: 1 }}>
+          <div style={{ display: 'flex', gap: 10, minWidth: 0 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
               <label style={labelStyle}>Category <span style={{ color: '#d32f2f' }}>*</span></label>
               <select value={formData.category} onChange={e => setFormData({ ...formData, category: e.target.value, category_other: '' })} style={{ ...inputStyle, color: formData.category ? '#2c2c2c' : '#8a8d7a' }}>
                 <option value="">Select</option>
                 {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>
-            <div style={{ flex: 1 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
               <label style={labelStyle}>Unit <span style={{ color: '#d32f2f' }}>*</span></label>
               <select value={formData.unit} onChange={e => setFormData({ ...formData, unit: e.target.value })} style={inputStyle}>
                 {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
@@ -218,13 +236,25 @@ export default function SparePartsListPage() {
           <div style={{ background: '#f0f7f3', borderRadius: 10, padding: '8px 12px', fontSize: 11, color: '#2d6a4f' }}>
             💡 Min stock level is set per plant when you first stock in this part
           </div>
+          <MachineCheckboxList
+            machines={plantMachines}
+            selectedIds={formData.machine_ids}
+            onChange={ids => setFormData({ ...formData, machine_ids: ids })}
+          />
+          <div>
+            <label style={labelStyle}>Expected life <span style={{ fontWeight: 500, color: '#8a8d7a' }}>(optional, hours)</span></label>
+            <input type="number" min="0" step="1" inputMode="decimal" value={formData.expected_life_hours}
+              onChange={e => setFormData({ ...formData, expected_life_hours: e.target.value })}
+              placeholder="e.g., 2000" aria-label="Expected life in hours" style={inputStyle} />
+            <div style={{ fontSize: 11, color: '#8a8d7a', marginTop: 4 }}>Hours this part is expected to last before replacement.</div>
+          </div>
           <div>
             <label style={labelStyle}>Notes <span style={{ color: '#b5b8a8', fontWeight: 400 }}>(optional)</span></label>
             <textarea value={formData.notes} onChange={e => setFormData({ ...formData, notes: e.target.value })} placeholder="Any additional notes" rows={2} style={{ ...inputStyle, resize: 'none' }} />
           </div>
-          <div style={{ display: 'flex', gap: 8, paddingTop: 8 }}>
-            <button onClick={() => setShowAddModal(false)} style={{ flex: 1, padding: '10px 0', background: '#f3f4f6', color: '#2c2c2c', borderRadius: 8, fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer' }}>Cancel</button>
-            <button onClick={handleAdd} disabled={submitting} style={{ flex: 1, padding: '10px 0', background: '#2d6a4f', color: 'white', borderRadius: 8, fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer', opacity: submitting ? 0.6 : 1 }}>
+          <div style={{ display: 'flex', gap: 8, paddingTop: 8, minWidth: 0 }}>
+            <button onClick={() => setShowAddModal(false)} style={{ flex: 1, minWidth: 0, padding: '10px 0', background: '#f3f4f6', color: '#2c2c2c', borderRadius: 8, fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer' }}>Cancel</button>
+            <button onClick={handleAdd} disabled={submitting} style={{ flex: 1, minWidth: 0, padding: '10px 0', background: '#2d6a4f', color: 'white', borderRadius: 8, fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer', opacity: submitting ? 0.6 : 1 }}>
               {submitting ? 'Adding...' : 'Add Part'}
             </button>
           </div>

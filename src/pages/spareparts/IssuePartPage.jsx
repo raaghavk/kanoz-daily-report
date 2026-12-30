@@ -7,6 +7,12 @@ import PageHeader from '../../components/PageHeader'
 import MachineSelect from '../../components/MachineSelect'
 import { Loader2, AlertTriangle } from 'lucide-react'
 import { getLocalDate } from '../../lib/dateUtils'
+import {
+  loadPartMachineIds,
+  loadPlantMachines,
+  orderMachinesForUsage,
+  usagePreselectMachineId,
+} from '../../lib/sparePartsMachines'
 
 export default function IssuePartPage() {
   const { plant } = useAuth()
@@ -15,6 +21,7 @@ export default function IssuePartPage() {
   const preselectedPartId = location.state?.partId || ''
   const [parts, setParts] = useState([])
   const [machines, setMachines] = useState([])
+  const [partMachineIds, setPartMachineIds] = useState([])
   const [selectedPlantId, setSelectedPlantId] = useState('')
   const [loadingData, setLoadingData] = useState(true)
   const [submitting, setSubmitting] = useState(false)
@@ -35,23 +42,29 @@ export default function IssuePartPage() {
   // Reload stock when selected plant changes
   useEffect(() => { if (plant?.org_id && parts.length > 0) recomputeStock() }, [selectedPlantId]) // eslint-disable-line
 
+  async function applyPartMachines(partId, plantId) {
+    const ids = partId && plantId
+      ? await loadPartMachineIds(supabase, { plantId, partId }).catch(() => [])
+      : []
+    setPartMachineIds(ids)
+    return usagePreselectMachineId(ids)
+  }
+
   async function loadData() {
     setLoadingData(true)
     try {
       const plantId = plant.id || ''
-      const [partsRes, machinesRes] = await Promise.all([
+      const [partsRes, plantMachines] = await Promise.all([
         supabase.from('spare_parts').select('id, name, unit, category, brand').eq('org_id', plant.org_id).eq('is_active', true).order('name'),
-        plantId
-          ? supabase.from('machines').select('id, name').eq('plant_id', plantId).eq('is_active', true).order('sort_order')
-          : Promise.resolve({ data: [], error: null }),
+        plantId ? loadPlantMachines(supabase, plantId).catch(() => []) : Promise.resolve([]),
       ])
       if (partsRes.error) throw partsRes.error
-      if (machinesRes.error) throw machinesRes.error
-      setMachines(machinesRes.data || [])
+      setMachines(plantMachines)
       setSelectedPlantId(plantId)
       await computeStockForPlant(partsRes.data || [], plantId)
       if (preselectedPartId && plantId) {
-        await applyDefaultMachine(preselectedPartId, plantId)
+        const pre = await applyPartMachines(preselectedPartId, plantId)
+        if (pre) setFormData(prev => ({ ...prev, machine_id: pre }))
       }
     } catch { showToast('Failed to load parts', 'error') } finally { setLoadingData(false) }
   }
@@ -61,14 +74,13 @@ export default function IssuePartPage() {
     if (!partIds.length) return
     const baseData = parts.map(p => ({ id: p.id, name: p.name, unit: p.unit, category: p.category, brand: p.brand }))
     await computeStockForPlant(baseData, selectedPlantId)
-    // reset part selection when plant changes
+    setPartMachineIds([])
     setFormData(prev => ({ ...prev, part_id: '', machine_id: '' }))
   }
 
   async function computeStockForPlant(partsData, plantId) {
     const partIds = (partsData || []).map(p => p.id)
     if (!partIds.length) { setParts([]); return }
-    // Filter by plant if one is selected, otherwise org-wide
     let purchasesQuery = supabase.from('spare_parts_purchases').select('part_id, quantity').in('part_id', partIds)
     let usageQuery = supabase.from('spare_parts_usage').select('part_id, quantity').in('part_id', partIds)
     if (plantId) {
@@ -83,18 +95,10 @@ export default function IssuePartPage() {
     setParts((partsData || []).map(p => ({ ...p, current_stock: (purchaseMap[p.id] || 0) - (usageMap[p.id] || 0) })))
   }
 
-  async function applyDefaultMachine(partId, plantId) {
-    if (!partId || !plantId) return
-    const { data } = await supabase.from('spare_parts_plant_config')
-      .select('default_machine_id').eq('plant_id', plantId).eq('part_id', partId).maybeSingle()
-    if (data?.default_machine_id) {
-      setFormData(prev => ({ ...prev, machine_id: data.default_machine_id }))
-    }
-  }
-
   async function handlePartChange(partId) {
-    setFormData(prev => ({ ...prev, part_id: partId }))
-    await applyDefaultMachine(partId, selectedPlantId)
+    setFormData(prev => ({ ...prev, part_id: partId, machine_id: '' }))
+    const pre = await applyPartMachines(partId, selectedPlantId)
+    setFormData(prev => (prev.part_id === partId ? { ...prev, machine_id: pre } : prev))
   }
 
   async function handleSubmit() {
@@ -128,7 +132,6 @@ export default function IssuePartPage() {
       }])
       if (error) throw error
       showToast('Usage recorded', 'success')
-      // Check if stock fell below min level
       if (selectedPart && selectedPart.min_stock_level != null) {
         const newStock = selectedPart.current_stock - parseFloat(formData.quantity)
         if (newStock < selectedPart.min_stock_level) {
@@ -149,6 +152,7 @@ export default function IssuePartPage() {
 
   const selectedPart = parts.find(p => p.id === formData.part_id)
   const isOverStock = selectedPart && formData.quantity && parseFloat(formData.quantity) > selectedPart.current_stock
+  const orderedMachines = orderMachinesForUsage(machines, partMachineIds)
 
   const inputStyle = { width: '100%', padding: '10px 12px', borderRadius: 12, border: '1.5px solid #e5ddd0', background: '#fefae0', fontSize: 14, outline: 'none', boxSizing: 'border-box' }
   const labelStyle = { display: 'block', fontSize: 11, fontWeight: 600, color: '#8a8d7a', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.3 }
@@ -167,7 +171,6 @@ export default function IssuePartPage() {
 
       <div style={{ padding: '16px 20px', paddingBottom: 100, display: 'flex', flexDirection: 'column', gap: 16 }}>
 
-        {/* Plant — always locked to current active plant */}
         <div style={cardStyle}>
           <div style={{ fontSize: 12, fontWeight: 700, color: '#2d6a4f', textTransform: 'uppercase', letterSpacing: 0.5 }}>Plant</div>
           <div style={{ background: '#e8f0ec', borderRadius: 10, padding: '10px 14px', fontSize: 14, fontWeight: 700, color: '#2d6a4f' }}>
@@ -176,7 +179,6 @@ export default function IssuePartPage() {
           <div style={{ fontSize: 11, color: '#8a8d7a' }}>Showing stock available at this plant only</div>
         </div>
 
-        {/* Part Selection */}
         <div style={cardStyle}>
           <div style={{ fontSize: 12, fontWeight: 700, color: '#2d6a4f', textTransform: 'uppercase', letterSpacing: 0.5 }}>Which Part?</div>
           <div>
@@ -202,11 +204,10 @@ export default function IssuePartPage() {
           </div>
         </div>
 
-        {/* Where & Why */}
         <div style={cardStyle}>
           <div style={{ fontSize: 12, fontWeight: 700, color: '#2d6a4f', textTransform: 'uppercase', letterSpacing: 0.5 }}>Where & Why?</div>
           <MachineSelect
-            machines={machines}
+            machines={orderedMachines}
             value={formData.machine_id}
             onChange={id => setFormData(prev => ({ ...prev, machine_id: id }))}
             required
@@ -230,7 +231,6 @@ export default function IssuePartPage() {
           </div>
         </div>
 
-        {/* Notes */}
         <div style={cardStyle}>
           <label style={labelStyle}>Notes <span style={{ color: '#b5b8a8', fontWeight: 400, textTransform: 'none' }}>(optional)</span></label>
           <textarea aria-label="Notes" value={formData.notes} onChange={e => setFormData({ ...formData, notes: e.target.value })} placeholder="Any additional notes" rows={3} style={{ ...inputStyle, resize: 'none' }} />

@@ -38,7 +38,10 @@ function chain(result) {
 }
 
 const part = { id: 'part1', name: 'Bearing 6205', unit: 'pcs', category: 'Bearing', brand: 'SKF' }
+const part2 = { id: 'part2', name: 'V-Belt', unit: 'pcs', category: 'Belt', brand: 'Fenner' }
 const hammer = { id: 'm1', name: 'Hammer Mill' }
+const logEater = { id: 'm2', name: 'Log Eater' }
+const pellet = { id: 'm3', name: 'Pellet Mill' }
 
 function mockLoad({
   parts = [part],
@@ -46,6 +49,7 @@ function mockLoad({
   purchases = [{ part_id: 'part1', quantity: 10 }],
   usage = [],
   config = null,
+  partMachines = {},
   insertUsage,
 } = {}) {
   supabase.from.mockImplementation((table) => {
@@ -58,6 +62,16 @@ function mockLoad({
       return c
     }
     if (table === 'spare_parts_plant_config') return chain({ data: config, error: null })
+    if (table === 'spare_parts_plant_machines') {
+      const c = chain({ data: [], error: null })
+      c.eq = vi.fn((col, val) => {
+        if (col === 'part_id' && partMachines[val]) {
+          return chain({ data: partMachines[val], error: null })
+        }
+        return c
+      })
+      return c
+    }
     return chain({ data: [], error: null })
   })
 }
@@ -127,6 +141,40 @@ describe('IssuePartPage required fields and machine list', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Part' }), { target: { value: 'part1' } })
     await waitFor(() => {
       expect(screen.getByRole('combobox', { name: 'Machine / Equipment' })).toHaveValue('m1')
+    })
+  })
+
+  it('preselects only when the part is attributed to exactly one machine, and lists it first', async () => {
+    mockLoad({
+      parts: [part, part2],
+      machines: [hammer, logEater, pellet],
+      purchases: [{ part_id: 'part1', quantity: 10 }, { part_id: 'part2', quantity: 5 }],
+      partMachines: { part1: [{ machine_id: 'm3' }] },
+    })
+    renderPage()
+    expect(await screen.findByRole('combobox', { name: 'Part' })).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Part' }), { target: { value: 'part1' } })
+    const machineSelect = await screen.findByRole('combobox', { name: 'Machine / Equipment' })
+    await waitFor(() => expect(machineSelect).toHaveValue('m3'))
+    const options = [...machineSelect.querySelectorAll('option')].map(o => o.textContent)
+    expect(options.slice(1, 4)).toEqual(['Pellet Mill', 'Hammer Mill', 'Log Eater'])
+  })
+
+  it('does not preselect when the part is attributed to more than one machine', async () => {
+    mockLoad({
+      parts: [part, part2],
+      machines: [hammer, logEater, pellet],
+      purchases: [{ part_id: 'part1', quantity: 10 }, { part_id: 'part2', quantity: 5 }],
+      partMachines: { part2: [{ machine_id: 'm1' }, { machine_id: 'm3' }] },
+    })
+    renderPage()
+    expect(await screen.findByRole('combobox', { name: 'Part' })).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Part' }), { target: { value: 'part2' } })
+    await waitFor(() => {
+      const machineSelect = screen.getByRole('combobox', { name: 'Machine / Equipment' })
+      const options = [...machineSelect.querySelectorAll('option')].map(o => o.textContent)
+      expect(options.slice(1, 3)).toEqual(['Hammer Mill', 'Pellet Mill'])
+      expect(machineSelect).toHaveValue('')
     })
   })
 

@@ -4,8 +4,20 @@ import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import { showToast } from '../../components/Toast'
 import PageHeader from '../../components/PageHeader'
+import Modal from '../../components/Modal'
+import MachineCheckboxList from '../../components/MachineCheckboxList'
+import { getBrands, saveCustomBrand } from '../../lib/brands'
+import {
+  loadPartMachineIds,
+  loadPlantMachines,
+  parseExpectedLifeHours,
+  savePartMachines,
+} from '../../lib/sparePartsMachines'
 import { Loader2, Package, AlertTriangle, ArrowDownCircle, ArrowUpCircle, Building2, Pencil, Check, X } from 'lucide-react'
 import { usageMachineLabel } from '../../lib/machines'
+
+const CATEGORIES = ['Bearing', 'Belt', 'Coupling', 'Electrical', 'Fasteners', 'Filter', 'Gearbox', 'Hydraulic', 'Motor', 'Pneumatic', 'Sensor', 'Other']
+const UNITS = ['kg', 'litres', 'metres', 'pair', 'pcs', 'set']
 
 export default function PartDetailPage() {
   const { plant, employee } = useAuth()
@@ -19,23 +31,36 @@ export default function PartDetailPage() {
   const [editingMinPlant, setEditingMinPlant] = useState(null) // plant_id being edited
   const [editMinValue, setEditMinValue] = useState('')
   const [savingMin, setSavingMin] = useState(false)
+  const [plantMachines, setPlantMachines] = useState([])
+  const [partMachineIds, setPartMachineIds] = useState([])
+  const [showEdit, setShowEdit] = useState(false)
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [brands, setBrands] = useState(() => getBrands())
+  const [editForm, setEditForm] = useState({
+    name: '', part_number: '', brand: '', brand_other: '', category: '', category_other: '',
+    unit: 'pcs', notes: '', expected_life_hours: '', machine_ids: [],
+  })
 
   useEffect(() => { if (plant?.org_id && id) loadData() }, [plant, id]) // eslint-disable-line
 
   async function loadData() {
     setLoading(true)
     try {
-      const [partRes, purchasesRes, usageRes, plantsRes, configRes] = await Promise.all([
+      const [partRes, purchasesRes, usageRes, plantsRes, configRes, machines, machineIds] = await Promise.all([
         supabase.from('spare_parts').select('*').eq('id', id).single(),
         supabase.from('spare_parts_purchases').select('*, spare_parts_suppliers(name), plants(name)').eq('part_id', id).order('purchase_date', { ascending: false }),
         supabase.from('spare_parts_usage').select('*, plants(name), machines(name)').eq('part_id', id).order('usage_date', { ascending: false }),
         supabase.from('plants').select('id, name').eq('org_id', plant.org_id).eq('is_active', true).order('name'),
         supabase.from('spare_parts_plant_config').select('plant_id, min_stock_level').eq('part_id', id),
+        plant?.id ? loadPlantMachines(supabase, plant.id).catch(() => []) : Promise.resolve([]),
+        plant?.id ? loadPartMachineIds(supabase, { plantId: plant.id, partId: id }).catch(() => []) : Promise.resolve([]),
       ])
       if (partRes.error) throw partRes.error
       setPart(partRes.data)
       setPurchases(purchasesRes.data || [])
       setUsages(usageRes.data || [])
+      setPlantMachines(machines)
+      setPartMachineIds(machineIds)
 
       const allPlants = plantsRes.data || []
       const configMap = {}
@@ -95,6 +120,67 @@ export default function PartDetailPage() {
     } catch { showToast('Failed to update', 'error') } finally { setSavingMin(false) }
   }
 
+  function openEdit() {
+    const knownBrand = brands.includes(part.brand) ? part.brand : (part.brand ? 'Other' : '')
+    const knownCat = CATEGORIES.includes(part.category) ? part.category : (part.category ? 'Other' : '')
+    setEditForm({
+      name: part.name || '',
+      part_number: part.part_number || '',
+      brand: knownBrand,
+      brand_other: knownBrand === 'Other' ? (part.brand || '') : '',
+      category: knownCat,
+      category_other: knownCat === 'Other' ? (part.category || '') : '',
+      unit: part.unit || 'pcs',
+      notes: part.notes || '',
+      expected_life_hours: part.expected_life_hours != null ? String(part.expected_life_hours) : '',
+      machine_ids: [...partMachineIds],
+    })
+    setShowEdit(true)
+  }
+
+  async function saveEdit() {
+    if (savingEdit) return
+    if (!editForm.name.trim()) { showToast('Part name is required', 'error'); return }
+    if (!editForm.brand) { showToast('Brand / Manufacturer is required', 'error'); return }
+    if (editForm.brand === 'Other' && !editForm.brand_other.trim()) { showToast('Please specify the brand', 'error'); return }
+    if (!editForm.category) { showToast('Category is required', 'error'); return }
+    if (editForm.category === 'Other' && !editForm.category_other.trim()) { showToast('Please specify the category', 'error'); return }
+    if (!editForm.unit) { showToast('Unit is required', 'error'); return }
+    const life = parseExpectedLifeHours(editForm.expected_life_hours)
+    if (life.error) { showToast(life.error, 'error'); return }
+    const finalCategory = editForm.category === 'Other' ? editForm.category_other.trim() : editForm.category
+    const finalBrand = editForm.brand === 'Other' ? editForm.brand_other.trim() : editForm.brand
+    try {
+      setSavingEdit(true)
+      const { data, error } = await supabase.from('spare_parts').update({
+        name: editForm.name.trim(),
+        part_number: editForm.part_number.trim() || null,
+        brand: finalBrand,
+        category: finalCategory,
+        unit: editForm.unit,
+        notes: editForm.notes.trim() || null,
+        expected_life_hours: life.hours,
+      }).eq('id', id).select().single()
+      if (error) throw error
+      if (plant?.id) {
+        await savePartMachines(supabase, {
+          orgId: plant.org_id,
+          plantId: plant.id,
+          partId: id,
+          machineIds: editForm.machine_ids,
+        })
+      }
+      if (editForm.brand === 'Other') {
+        saveCustomBrand(finalBrand)
+        setBrands(getBrands())
+      }
+      setPart(data)
+      setPartMachineIds([...editForm.machine_ids])
+      setShowEdit(false)
+      showToast('Part updated', 'success')
+    } catch { showToast('Failed to update part', 'error') } finally { setSavingEdit(false) }
+  }
+
   if (loading) return (
     <div style={{ minHeight: '100%', background: '#fefae0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       <Loader2 size={32} style={{ color: '#2d6a4f', animation: 'spin 1s linear infinite' }} />
@@ -122,6 +208,9 @@ export default function PartDetailPage() {
     const d = new Date(dateStr)
     return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
   }
+
+  const editInput = { width: '100%', maxWidth: '100%', padding: '10px 12px', borderRadius: 12, border: '1.5px solid #e5ddd0', background: '#fefae0', fontSize: 14, outline: 'none', boxSizing: 'border-box' }
+  const editLabel = { display: 'block', fontSize: 11, fontWeight: 600, color: '#8a8d7a', marginBottom: 6 }
 
   return (
     <div style={{ minHeight: '100%', background: '#fefae0' }}>
@@ -156,14 +245,28 @@ export default function PartDetailPage() {
           </div>
         </div>
 
-        {/* Part details — number, brand, notes */}
-        {(part.part_number || part.brand || part.notes) && (
-          <div style={{ background: '#fff', borderRadius: 14, border: '1.5px solid #e5ddd0', padding: 14, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {part.part_number && <div style={{ fontSize: 13, color: '#595c4a' }}><span style={{ fontWeight: 600, color: '#2c2c2c' }}>Part No:</span> {part.part_number}</div>}
-            {part.brand && <div style={{ fontSize: 13, color: '#595c4a' }}><span style={{ fontWeight: 600, color: '#2c2c2c' }}>Brand:</span> {part.brand}</div>}
-            {part.notes && <div style={{ fontSize: 13, color: '#595c4a' }}>{part.notes}</div>}
+        {/* Part details — number, brand, expected life, machines, notes */}
+        <div style={{ background: '#fff', borderRadius: 14, border: '1.5px solid #e5ddd0', padding: 14, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {part.part_number && <div style={{ fontSize: 13, color: '#595c4a' }}><span style={{ fontWeight: 600, color: '#2c2c2c' }}>Part No:</span> {part.part_number}</div>}
+          {part.brand && <div style={{ fontSize: 13, color: '#595c4a' }}><span style={{ fontWeight: 600, color: '#2c2c2c' }}>Brand:</span> {part.brand}</div>}
+          <div style={{ fontSize: 13, color: '#595c4a' }}>
+            <span style={{ fontWeight: 600, color: '#2c2c2c' }}>Expected life:</span>{' '}
+            {part.expected_life_hours != null
+              ? `${Number(part.expected_life_hours).toLocaleString('en-IN')} hours`
+              : <span style={{ color: '#8a8d7a' }}>not set</span>}
           </div>
-        )}
+          <div style={{ fontSize: 13, color: '#595c4a' }}>
+            <span style={{ fontWeight: 600, color: '#2c2c2c' }}>Used on:</span>{' '}
+            {partMachineIds.length
+              ? plantMachines.filter(m => partMachineIds.includes(m.id)).map(m => m.name).join(', ') || `${partMachineIds.length} machine${partMachineIds.length === 1 ? '' : 's'}`
+              : <span style={{ color: '#8a8d7a' }}>no machines selected</span>}
+          </div>
+          {part.notes && <div style={{ fontSize: 13, color: '#595c4a' }}>{part.notes}</div>}
+          <button onClick={openEdit}
+            style={{ alignSelf: 'flex-start', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4, padding: '6px 10px', background: '#e8f0ec', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 700, color: '#2d6a4f', cursor: 'pointer' }}>
+            <Pencil size={12} /> Edit part
+          </button>
+        </div>
 
         {/* Per-plant stock breakdown with editable min stock */}
         {plantStock.length > 0 && (
@@ -274,6 +377,75 @@ export default function PartDetailPage() {
           )}
         </div>
       </div>
+
+      <Modal isOpen={showEdit} onClose={() => setShowEdit(false)} title="Edit Part">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div>
+            <label style={editLabel}>Part Name <span style={{ color: '#d32f2f' }}>*</span></label>
+            <input type="text" value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} style={editInput} />
+          </div>
+          <div>
+            <label style={editLabel}>Part Number / Code <span style={{ fontWeight: 500, color: '#8a8d7a' }}>(optional)</span></label>
+            <input type="text" value={editForm.part_number} onChange={e => setEditForm({ ...editForm, part_number: e.target.value })} style={editInput} />
+          </div>
+          <div>
+            <label style={editLabel}>Brand / Manufacturer <span style={{ color: '#d32f2f' }}>*</span></label>
+            <select value={editForm.brand} onChange={e => setEditForm({ ...editForm, brand: e.target.value, brand_other: '' })} style={{ ...editInput, color: editForm.brand ? '#2c2c2c' : '#8a8d7a' }}>
+              <option value="">Select brand</option>
+              {brands.map(b => <option key={b} value={b}>{b}</option>)}
+            </select>
+          </div>
+          {editForm.brand === 'Other' && (
+            <div>
+              <label style={editLabel}>Specify Brand <span style={{ color: '#d32f2f' }}>*</span></label>
+              <input type="text" value={editForm.brand_other} onChange={e => setEditForm({ ...editForm, brand_other: e.target.value })} style={editInput} />
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 10, minWidth: 0 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <label style={editLabel}>Category <span style={{ color: '#d32f2f' }}>*</span></label>
+              <select value={editForm.category} onChange={e => setEditForm({ ...editForm, category: e.target.value, category_other: '' })} style={{ ...editInput, color: editForm.category ? '#2c2c2c' : '#8a8d7a' }}>
+                <option value="">Select</option>
+                {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <label style={editLabel}>Unit <span style={{ color: '#d32f2f' }}>*</span></label>
+              <select value={editForm.unit} onChange={e => setEditForm({ ...editForm, unit: e.target.value })} style={editInput}>
+                {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
+              </select>
+            </div>
+          </div>
+          {editForm.category === 'Other' && (
+            <div>
+              <label style={editLabel}>Specify Category <span style={{ color: '#d32f2f' }}>*</span></label>
+              <input type="text" value={editForm.category_other} onChange={e => setEditForm({ ...editForm, category_other: e.target.value })} style={editInput} />
+            </div>
+          )}
+          <MachineCheckboxList
+            machines={plantMachines}
+            selectedIds={editForm.machine_ids}
+            onChange={ids => setEditForm({ ...editForm, machine_ids: ids })}
+          />
+          <div>
+            <label style={editLabel}>Expected life <span style={{ fontWeight: 500, color: '#8a8d7a' }}>(optional, hours)</span></label>
+            <input type="number" min="0" step="1" inputMode="decimal" value={editForm.expected_life_hours}
+              onChange={e => setEditForm({ ...editForm, expected_life_hours: e.target.value })}
+              placeholder="e.g., 2000" aria-label="Expected life in hours" style={editInput} />
+            <div style={{ fontSize: 11, color: '#8a8d7a', marginTop: 4 }}>Hours this part is expected to last before replacement.</div>
+          </div>
+          <div>
+            <label style={editLabel}>Notes <span style={{ color: '#b5b8a8', fontWeight: 400 }}>(optional)</span></label>
+            <textarea value={editForm.notes} onChange={e => setEditForm({ ...editForm, notes: e.target.value })} rows={2} style={{ ...editInput, resize: 'none' }} />
+          </div>
+          <div style={{ display: 'flex', gap: 8, paddingTop: 8, minWidth: 0 }}>
+            <button onClick={() => setShowEdit(false)} style={{ flex: 1, minWidth: 0, padding: '10px 0', background: '#f3f4f6', color: '#2c2c2c', borderRadius: 8, fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer' }}>Cancel</button>
+            <button onClick={saveEdit} disabled={savingEdit} style={{ flex: 1, minWidth: 0, padding: '10px 0', background: '#2d6a4f', color: 'white', borderRadius: 8, fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer', opacity: savingEdit ? 0.6 : 1 }}>
+              {savingEdit ? 'Saving...' : 'Save changes'}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   )
 }

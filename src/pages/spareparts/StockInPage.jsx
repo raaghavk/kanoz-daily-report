@@ -9,6 +9,15 @@ import ErrorState from '../../components/ErrorState'
 import MachineSelect, { NoActiveMachinesMessage } from '../../components/MachineSelect'
 import { Loader2, Plus, FileText, X, Upload, Edit2, CheckCircle, AlertTriangle, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { getBrands, saveCustomBrand } from '../../lib/brands'
+import MachineCheckboxList from '../../components/MachineCheckboxList'
+import {
+  loadPartMachineIds,
+  loadPlantMachines,
+  orderMachinesForUsage,
+  parseExpectedLifeHours,
+  savePartMachines,
+  usagePreselectMachineId,
+} from '../../lib/sparePartsMachines'
 import { getLocalDate } from '../../lib/dateUtils'
 import {
   describeSaveError,
@@ -122,15 +131,21 @@ function BillUpload({ value, onChange, required }) {
 }
 
 // ── Add New Part modal ────────────────────────────────────────────────────────
-function AddPartModal({ isOpen, onClose, onPartAdded, orgId }) {
+function AddPartModal({ isOpen, onClose, onPartAdded, orgId, plantId }) {
   const [submitting, setSubmitting] = useState(false)
-  const [formData, setFormData] = useState({ name: '', part_number: '', brand: '', brand_other: '', category: '', category_other: '', unit: 'pcs', notes: '' })
+  const [plantMachines, setPlantMachines] = useState([])
+  const [formData, setFormData] = useState({ name: '', part_number: '', brand: '', brand_other: '', category: '', category_other: '', unit: 'pcs', notes: '', expected_life_hours: '', machine_ids: [] })
   const [brands, setBrands] = useState(() => getBrands())
   const CATEGORIES = ['Bearing', 'Belt', 'Coupling', 'Electrical', 'Fasteners', 'Filter', 'Gearbox', 'Hydraulic', 'Motor', 'Pneumatic', 'Sensor', 'Other']
   const UNITS = ['kg', 'litres', 'metres', 'pair', 'pcs', 'set']
-  const inp = { width: '100%', padding: '10px 12px', borderRadius: 12, border: '1.5px solid #e5ddd0', background: '#fefae0', fontSize: 14, outline: 'none', boxSizing: 'border-box' }
+  const inp = { width: '100%', maxWidth: '100%', padding: '10px 12px', borderRadius: 12, border: '1.5px solid #e5ddd0', background: '#fefae0', fontSize: 14, outline: 'none', boxSizing: 'border-box' }
   const lbl = { display: 'block', fontSize: 11, fontWeight: 600, color: '#8a8d7a', marginBottom: 6 }
   const req = <span style={{ color: '#d32f2f' }}>*</span>
+
+  useEffect(() => {
+    if (!isOpen || !plantId) return
+    loadPlantMachines(supabase, plantId).then(setPlantMachines).catch(() => setPlantMachines([]))
+  }, [isOpen, plantId])
 
   async function handleAdd() {
     if (submitting) return
@@ -140,6 +155,8 @@ function AddPartModal({ isOpen, onClose, onPartAdded, orgId }) {
     if (!formData.category) { showToast('Category is required', 'error'); return }
     if (formData.category === 'Other' && !formData.category_other.trim()) { showToast('Please specify the category', 'error'); return }
     if (!formData.unit) { showToast('Unit is required', 'error'); return }
+    const life = parseExpectedLifeHours(formData.expected_life_hours)
+    if (life.error) { showToast(life.error, 'error'); return }
     const finalBrand = formData.brand === 'Other' ? formData.brand_other.trim() : formData.brand
     const finalCategory = formData.category === 'Other' ? formData.category_other.trim() : formData.category
     try {
@@ -147,15 +164,18 @@ function AddPartModal({ isOpen, onClose, onPartAdded, orgId }) {
       const { data, error } = await supabase.from('spare_parts').insert([{
         org_id: orgId, name: formData.name.trim(), part_number: formData.part_number.trim() || null,
         brand: finalBrand, category: finalCategory, unit: formData.unit,
-        notes: formData.notes.trim() || null, is_active: true,
+        notes: formData.notes.trim() || null, expected_life_hours: life.hours, is_active: true,
       }]).select()
       if (error) throw error
+      if (formData.machine_ids.length && plantId) {
+        await savePartMachines(supabase, { orgId, plantId, partId: data[0].id, machineIds: formData.machine_ids })
+      }
       if (formData.brand === 'Other') {
         saveCustomBrand(finalBrand)
         setBrands(getBrands())
       }
       showToast('Part added — set min stock level when you complete this stock in', 'success')
-      setFormData({ name: '', part_number: '', brand: '', brand_other: '', category: '', category_other: '', unit: 'pcs', notes: '' })
+      setFormData({ name: '', part_number: '', brand: '', brand_other: '', category: '', category_other: '', unit: 'pcs', notes: '', expected_life_hours: '', machine_ids: [] })
       onPartAdded(data[0]); onClose()
     } catch { showToast('Failed to add part', 'error') } finally { setSubmitting(false) }
   }
@@ -175,12 +195,12 @@ function AddPartModal({ isOpen, onClose, onPartAdded, orgId }) {
           <div><label style={lbl}>Specify Brand {req}</label>
             <input type="text" value={formData.brand_other} onChange={e => setFormData({ ...formData, brand_other: e.target.value })} placeholder="e.g., Kirloskar, Greaves..." style={inp} /></div>
         )}
-        <div style={{ display: 'flex', gap: 10 }}>
-          <div style={{ flex: 1 }}><label style={lbl}>Category {req}</label>
+        <div style={{ display: 'flex', gap: 10, minWidth: 0 }}>
+          <div style={{ flex: 1, minWidth: 0 }}><label style={lbl}>Category {req}</label>
             <select value={formData.category} onChange={e => setFormData({ ...formData, category: e.target.value, category_other: '' })} style={{ ...inp, color: formData.category ? '#2c2c2c' : '#8a8d7a' }}>
               <option value="">Select</option>{CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
             </select></div>
-          <div style={{ flex: 1 }}><label style={lbl}>Unit {req}</label>
+          <div style={{ flex: 1, minWidth: 0 }}><label style={lbl}>Unit {req}</label>
             <select value={formData.unit} onChange={e => setFormData({ ...formData, unit: e.target.value })} style={inp}>
               {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
             </select></div>
@@ -192,11 +212,22 @@ function AddPartModal({ isOpen, onClose, onPartAdded, orgId }) {
         <div style={{ background: '#f0f7f3', borderRadius: 10, padding: '8px 12px', fontSize: 11, color: '#2d6a4f' }}>
           💡 Min stock level will be set in the next step when you complete the stock in
         </div>
+        <MachineCheckboxList
+          machines={plantMachines}
+          selectedIds={formData.machine_ids}
+          onChange={ids => setFormData({ ...formData, machine_ids: ids })}
+        />
+        <div>
+          <label style={lbl}>Expected life <span style={{ fontWeight: 500, color: '#8a8d7a' }}>(optional, hours)</span></label>
+          <input type="number" min="0" step="1" inputMode="decimal" value={formData.expected_life_hours}
+            onChange={e => setFormData({ ...formData, expected_life_hours: e.target.value })}
+            placeholder="e.g., 2000" aria-label="Expected life in hours" style={inp} />
+        </div>
         <div><label style={lbl}>Notes <span style={{ color: '#b5b8a8', fontWeight: 400 }}>(optional)</span></label>
           <textarea value={formData.notes} onChange={e => setFormData({ ...formData, notes: e.target.value })} placeholder="Any additional notes" rows={2} style={{ ...inp, resize: 'none' }} /></div>
-        <div style={{ display: 'flex', gap: 8, paddingTop: 8 }}>
-          <button onClick={onClose} style={{ flex: 1, padding: '10px 0', background: '#f3f4f6', color: '#2c2c2c', borderRadius: 8, fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer' }}>Cancel</button>
-          <button onClick={handleAdd} disabled={submitting} style={{ flex: 1, padding: '10px 0', background: '#2d6a4f', color: 'white', borderRadius: 8, fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer', opacity: submitting ? 0.6 : 1 }}>
+        <div style={{ display: 'flex', gap: 8, paddingTop: 8, minWidth: 0 }}>
+          <button onClick={onClose} style={{ flex: 1, minWidth: 0, padding: '10px 0', background: '#f3f4f6', color: '#2c2c2c', borderRadius: 8, fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer' }}>Cancel</button>
+          <button onClick={handleAdd} disabled={submitting} style={{ flex: 1, minWidth: 0, padding: '10px 0', background: '#2d6a4f', color: 'white', borderRadius: 8, fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer', opacity: submitting ? 0.6 : 1 }}>
             {submitting ? 'Adding...' : 'Add Part'}</button>
         </div>
       </div>
@@ -325,6 +356,7 @@ export default function StockInPage() {
   const [plants, setPlants] = useState([])
   const [machines, setMachines] = useState([])
   const [existingConfigs, setExistingConfigs] = useState({})
+  const [partMachineIdsByPart, setPartMachineIdsByPart] = useState({})
   const [loadingData, setLoadingData] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -411,14 +443,15 @@ export default function StockInPage() {
     if (!partId || !formData.plant_id) return
     const key = `${formData.plant_id}__${partId}`
     let minVal = existingConfigs[key]
-    let machineId = ''
     if (minVal === undefined) {
       const { data } = await supabase.from('spare_parts_plant_config')
-        .select('min_stock_level, default_machine_id').eq('plant_id', formData.plant_id).eq('part_id', partId).maybeSingle()
+        .select('min_stock_level').eq('plant_id', formData.plant_id).eq('part_id', partId).maybeSingle()
       minVal = data?.min_stock_level ?? null
-      machineId = data?.default_machine_id || ''
       setExistingConfigs(prev => ({ ...prev, [key]: minVal }))
     }
+    const ids = await loadPartMachineIds(supabase, { plantId: formData.plant_id, partId }).catch(() => [])
+    setPartMachineIdsByPart(prev => ({ ...prev, [partId]: ids }))
+    const machineId = usagePreselectMachineId(ids)
     setFormData(prev => ({
       ...prev,
       lines: prev.lines.map((l, i) => i === index ? {
@@ -456,9 +489,12 @@ export default function StockInPage() {
           const line = { ...newLine(), ...l, machine_id: '', min_stock_level: '' }
           if (l.part_id && formData.plant_id) {
             const { data } = await supabase.from('spare_parts_plant_config')
-              .select('min_stock_level, default_machine_id').eq('plant_id', formData.plant_id).eq('part_id', l.part_id).maybeSingle()
+              .select('min_stock_level').eq('plant_id', formData.plant_id).eq('part_id', l.part_id).maybeSingle()
             if (data?.min_stock_level != null) line.min_stock_level = String(data.min_stock_level)
-            if (data?.default_machine_id) line.machine_id = data.default_machine_id
+            const ids = await loadPartMachineIds(supabase, { plantId: formData.plant_id, partId: l.part_id }).catch(() => [])
+            setPartMachineIdsByPart(prev => ({ ...prev, [l.part_id]: ids }))
+            const pre = usagePreselectMachineId(ids)
+            if (pre) line.machine_id = pre
           }
           nextLines.push(line)
         }
@@ -681,7 +717,7 @@ export default function StockInPage() {
                 {i === 0 && machines.length === 0 && <NoActiveMachinesMessage />}
                 {machines.length > 0 && (
                   <MachineSelect
-                    machines={machines}
+                    machines={orderMachinesForUsage(machines, partMachineIdsByPart[line.part_id] || [])}
                     value={line.machine_id}
                     onChange={id => updateLine(i, { machine_id: id })}
                     optional
@@ -832,6 +868,7 @@ export default function StockInPage() {
         isOpen={showAddPart}
         onClose={() => setShowAddPart(false)}
         orgId={plant?.org_id}
+        plantId={plant?.id}
         onPartAdded={(newPart) => {
           setParts(prev => [...prev, newPart].sort((a, b) => a.name.localeCompare(b.name)))
           updateLine(addPartLineIndex, { part_id: newPart.id })

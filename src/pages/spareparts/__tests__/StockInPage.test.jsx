@@ -324,4 +324,59 @@ describe('StockInPage load and save errors', () => {
     expect(screen.queryByRole('combobox', { name: 'Machine 1' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /add machine/i })).not.toBeInTheDocument()
   })
+
+  it('shows machine checkboxes and expected life hours on Add New Part', async () => {
+    mockLoad()
+    supabase.from.mockImplementation((table) => {
+      if (table === 'spare_parts') return chain({ data: [part], error: null })
+      if (table === 'spare_parts_suppliers') return chain({ data: [supplier], error: null })
+      if (table === 'plants') return chain({ data: [{ id: 'p1', name: 'Prayagraj' }], error: null })
+      if (table === 'machines') return chain({ data: [{ id: 'm1', name: 'Hammer Mill' }], error: null })
+      return chain({ data: [], error: null })
+    })
+    renderPage()
+    expect(await screen.findByText(/upload bill pdf \/ photo/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /add new part/i }))
+    expect(await screen.findByRole('heading', { name: 'Add New Part' })).toBeInTheDocument()
+    expect(await screen.findByRole('checkbox', { name: 'Hammer Mill' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Expected life in hours')).toBeInTheDocument()
+    expect(screen.getByText(/optional, hours/i)).toBeInTheDocument()
+  })
+
+  it('preselects a purchase-line machine only when the part has exactly one attributed machine', async () => {
+    const machines = [
+      { id: 'm1', name: 'Hammer Mill' },
+      { id: 'm3', name: 'Pellet Mill' },
+    ]
+    supabase.from.mockImplementation((table) => {
+      if (table === 'spare_parts') return chain({ data: [part], error: null })
+      if (table === 'spare_parts_suppliers') return chain({ data: [supplier], error: null })
+      if (table === 'plants') return chain({ data: [{ id: 'p1', name: 'Prayagraj' }], error: null })
+      if (table === 'machines') return chain({ data: machines, error: null })
+      if (table === 'spare_parts_plant_config') {
+        const c = chain({ data: null, error: null })
+        c.upsert = vi.fn(() => Promise.resolve({ error: null }))
+        return c
+      }
+      if (table === 'spare_parts_plant_machines') {
+        const c = chain({ data: [{ machine_id: 'm3' }], error: null })
+        c.eq = vi.fn(() => c)
+        return c
+      }
+      if (table === 'spare_parts_purchases') {
+        const c = chain({ data: [{ id: 'pur1' }], error: null })
+        c.insert = vi.fn(() => c)
+        return c
+      }
+      return chain({ data: [], error: null })
+    })
+    renderPage()
+    expect(await screen.findByText(/upload bill pdf \/ photo/i)).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Part 1' }), { target: { value: 'part1' } })
+    await waitFor(() => {
+      expect(screen.getByRole('combobox', { name: 'Machine 1' })).toHaveValue('m3')
+    })
+    const options = [...screen.getByRole('combobox', { name: 'Machine 1' }).querySelectorAll('option')].map(o => o.textContent)
+    expect(options.slice(1, 3)).toEqual(['Pellet Mill', 'Hammer Mill'])
+  })
 })
