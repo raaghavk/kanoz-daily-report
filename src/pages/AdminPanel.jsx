@@ -9,10 +9,8 @@ import ProcessRoutes from './settings/ProcessRoutes'
 import PlantPlots from './settings/PlantPlots'
 import { gradeForGcv } from '../lib/pelletGrading'
 import { kgToMt, kgToMtStr, mtToKg } from '../lib/units'
+import { DEFAULT_MACHINE_TYPES, DEFAULT_EQUIPMENT_TYPES, listTypeNames } from '../lib/machineTypes'
 
-// Default type options seeded per org on first load when none exist.
-const DEFAULT_MACHINE_TYPES = ['Log Eater', 'Hammer Mill', 'Pellet Machine', 'Mixer', 'Screener', 'Other']
-const DEFAULT_EQUIPMENT_TYPES = ['Generator', 'Vehicle', 'Loader', 'Weighbridge', 'Pump', 'Other']
 const FUEL_TYPES = ['Diesel', 'Electric', 'Petrol', 'None']
 
 const SECTIONS = [
@@ -827,8 +825,8 @@ export default function AdminPanel() {
                                   style={{ width: 110, padding: '6px 6px', borderRadius: 8, border: '1.5px solid #2d6a4f', fontSize: 12, outline: 'none', boxSizing: 'border-box', background: '#fff' }}
                                 >
                                   <option value="">Type…</option>
-                                  {(typeOptions.machine || []).filter(o => o.is_active !== false || o.name === editingItem.type).map(o => (
-                                    <option key={o.id} value={o.name}>{o.name}</option>
+                                  {listTypeNames({ defaults: DEFAULT_MACHINE_TYPES, stored: typeOptions.machine, current: editingItem.type }).map(name => (
+                                    <option key={name} value={name}>{name}</option>
                                   ))}
                                 </select>
                                 <input
@@ -884,8 +882,8 @@ export default function AdminPanel() {
                                   style={{ width: 92, padding: '6px 6px', borderRadius: 8, border: '1.5px solid #2d6a4f', fontSize: 12, outline: 'none', boxSizing: 'border-box', background: '#fff' }}
                                 >
                                   <option value="">Type…</option>
-                                  {(typeOptions.equipment || []).filter(o => o.is_active !== false || o.name === editingItem.type).map(o => (
-                                    <option key={o.id} value={o.name}>{o.name}</option>
+                                  {listTypeNames({ defaults: DEFAULT_EQUIPMENT_TYPES, stored: typeOptions.equipment, current: editingItem.type }).map(name => (
+                                    <option key={name} value={name}>{name}</option>
                                   ))}
                                 </select>
                                 <select
@@ -1067,8 +1065,8 @@ export default function AdminPanel() {
                               style={{ flex: 1, padding: '8px 10px', borderRadius: 8, border: '1.5px solid #e5ddd0', fontSize: 13, outline: 'none', minWidth: 0, background: '#fff' }}
                             >
                               <option value="">Machine type…</option>
-                              {(typeOptions.machine || []).filter(o => o.is_active !== false).map(o => (
-                                <option key={o.id} value={o.name}>{o.name}</option>
+                              {listTypeNames({ defaults: DEFAULT_MACHINE_TYPES, stored: typeOptions.machine, current: newItemType }).map(name => (
+                                <option key={name} value={name}>{name}</option>
                               ))}
                             </select>
                             <input
@@ -1124,8 +1122,8 @@ export default function AdminPanel() {
                               style={{ flex: '1 1 45%', padding: '8px 10px', borderRadius: 8, border: '1.5px solid #e5ddd0', fontSize: 13, outline: 'none', minWidth: 0, background: '#fff' }}
                             >
                               <option value="">Equipment type…</option>
-                              {(typeOptions.equipment || []).filter(o => o.is_active !== false).map(o => (
-                                <option key={o.id} value={o.name}>{o.name}</option>
+                              {listTypeNames({ defaults: DEFAULT_EQUIPMENT_TYPES, stored: typeOptions.equipment, current: newItemType }).map(name => (
+                                <option key={name} value={name}>{name}</option>
                               ))}
                             </select>
                             <select
@@ -1405,7 +1403,7 @@ export default function AdminPanel() {
                 <div style={{ fontSize: 11, fontWeight: 700, color: '#8a8d7a', marginBottom: 5 }}>Type</div>
                 <select value={equipModal.type} onChange={e => setEquipModal(m => ({ ...m, type: e.target.value }))} style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: '1.5px solid #e5ddd0', fontSize: 14, outline: 'none', boxSizing: 'border-box', background: '#fff' }}>
                   <option value="">Type…</option>
-                  {(typeOptions.equipment || []).filter(o => o.is_active !== false || o.name === equipModal.type).map(o => <option key={o.id} value={o.name}>{o.name}</option>)}
+                  {listTypeNames({ defaults: DEFAULT_EQUIPMENT_TYPES, stored: typeOptions.equipment, current: equipModal.type }).map(name => <option key={name} value={name}>{name}</option>)}
                 </select>
               </div>
               <div style={{ flex: 1 }}>
