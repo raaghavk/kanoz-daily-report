@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
@@ -39,8 +39,14 @@ export default function IssuePartPage() {
 
   useEffect(() => { if (plant?.org_id) loadData() }, [plant]) // eslint-disable-line
 
-  // Reload stock when selected plant changes
-  useEffect(() => { if (plant?.org_id && parts.length > 0) recomputeStock() }, [selectedPlantId]) // eslint-disable-line
+  // Skip the initial '' → plantId set; loadData already computed stock.
+  const prevPlantIdRef = useRef(selectedPlantId)
+  useEffect(() => {
+    const prev = prevPlantIdRef.current
+    prevPlantIdRef.current = selectedPlantId
+    if (!prev || prev === selectedPlantId) return
+    if (plant?.org_id && parts.length > 0) recomputeStock()
+  }, [selectedPlantId]) // eslint-disable-line
 
   async function applyPartMachines(partId, plantId) {
     const ids = partId && plantId

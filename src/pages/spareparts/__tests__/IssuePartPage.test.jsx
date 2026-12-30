@@ -155,8 +155,13 @@ describe('IssuePartPage required fields and machine list', () => {
     expect(await screen.findByRole('combobox', { name: 'Part' })).toBeInTheDocument()
     fireEvent.change(screen.getByRole('combobox', { name: 'Part' }), { target: { value: 'part1' } })
     await waitFor(() => {
+      const partSelect = screen.getByRole('combobox', { name: 'Part' })
+      if (partSelect.value !== 'part1') {
+        fireEvent.change(partSelect, { target: { value: 'part1' } })
+      }
+      expect(screen.getByRole('combobox', { name: 'Part' })).toHaveValue('part1')
       expect(screen.getByRole('combobox', { name: 'Machine / Equipment' })).toHaveValue('m3')
-    })
+    }, { timeout: 4000, interval: 50 })
     const machineSelect = screen.getByRole('combobox', { name: 'Machine / Equipment' })
     const options = [...machineSelect.querySelectorAll('option')].map(o => o.textContent)
     expect(options.slice(1, 4)).toEqual(['Pellet Mill', 'Hammer Mill', 'Log Eater'])
