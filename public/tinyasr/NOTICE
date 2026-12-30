@@ -1,0 +1,36 @@
+Apache TinyASR (on-device speech recognition)
+============================================
+
+This directory vendors WebAssembly builds of **tinyasr**, a lightweight
+speech-recognition engine by Telegram Messenger / the tinyasr authors.
+
+  Upstream:  https://github.com/dkaraush/tinyasr
+  Commit:    c2e03f26442ab2e4b9e14c3919a85eede2f86d84 (2026-12-29)
+  License:   Apache License 2.0  (see LICENSE in this folder)
+  Demo:      https://dkaraush.github.io/tinyasr/web/
+
+Vendored files (single-threaded WASM only — the multi-thread / COOP-COEP
+builds are intentionally omitted):
+
+  tinyasr.wasm           — official web/tinyasr.wasm
+  tinyasr-relaxed.wasm   — official web/tinyasr-relaxed.wasm (faster SIMD;
+                           used when the browser validates it, else fallback)
+
+The JS worker that instantiates these modules is adapted from
+`web/index.html` in the same repository (Apache 2.0). Modifications:
+single-threaded path only; no helper threads, tinylid, or tinypar.
+
+Speech models are **not** vendored. At first microphone tap they are
+fetched from Hugging Face, pinned by commit:
+
+  https://huggingface.co/TelegramMessenger/TinyASR
+  revision 0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239
+    models/hi-mr-ur.tzf.gz      (~31.8 MB, Hindi / Marathi / Urdu)
+    models/silero_vad.onnx.gz   (~1.9 MB, Silero VAD)
+
+tinyasr, including the model files in `models/`, is licensed under Apache 2.0.
+Models were trained primarily on YODAS v3 (ESPnet, CC BY 3.0).
+Voice activity detection uses Silero VAD (MIT), https://github.com/snakers4/silero-vad.
+
+Do **not** replace these files with code from github.com/ampl0/tinyasr
+(that engine is labelled GPL-3.0).

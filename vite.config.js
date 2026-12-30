@@ -20,6 +20,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globIgnores: ['**/VoiceReport*', '**/tinyasr*', '**/voiceReport*'],
         importScripts: ['/sw-push.js'],
         runtimeCaching: [
           {

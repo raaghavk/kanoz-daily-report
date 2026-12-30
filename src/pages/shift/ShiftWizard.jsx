@@ -1,11 +1,14 @@
-import { useState, useEffect, useMemo, useCallback, useRef, Component } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef, Component, lazy, Suspense } from 'react'
 import { useNavigate, useParams, useLocation } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import { showToast } from '../../components/Toast'
 import Stepper from '../../components/Stepper'
-import { ArrowLeft, ArrowRight, Loader2, AlertTriangle } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Loader2, AlertTriangle, Mic } from 'lucide-react'
+import { isVoiceReportEnabled } from '../../lib/voiceReport/flag'
+
+const VoiceReportModal = lazy(() => import('../../components/voiceReport/VoiceReportModal'))
 import ConfirmDialog from '../../components/ConfirmDialog'
 import PageHeader from '../../components/PageHeader'
 import { sanitizeText, sanitizeNumber } from '../../lib/sanitize'
@@ -114,6 +117,8 @@ export default function ShiftWizard() {
   const [loadingData, setLoadingData] = useState(true)
   const [initError, setInitError] = useState(null)
   const [processRoutes, setProcessRoutes] = useState([])
+  const [voiceOpen, setVoiceOpen] = useState(false)
+  const voiceEnabled = isVoiceReportEnabled()
 
   // Report data state — shared across all steps
   const [reportData, setReportData] = useState({
@@ -1046,6 +1051,21 @@ export default function ShiftWizard() {
             else navigate('/')
           }
         }}
+        rightAction={voiceEnabled ? (
+          <button
+            type="button"
+            onClick={() => setVoiceOpen(true)}
+            aria-label="Hindi voice input"
+            title="Hindi voice input (prototype)"
+            style={{
+              width: 36, height: 36, borderRadius: 10, border: 'none',
+              background: 'rgba(255,255,255,0.12)', color: '#fff', cursor: 'pointer',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+            }}
+          >
+            <Mic size={18} color="white" />
+          </button>
+        ) : null}
       />
 
       <Stepper currentStep={step} totalSteps={STEPS.length} onStepClick={setStep} stepsWithErrors={stepsWithErrors} />
@@ -1172,6 +1192,16 @@ export default function ShiftWizard() {
             </div>
           </div>
         </div>
+      )}
+      {voiceEnabled && voiceOpen && (
+        <Suspense fallback={null}>
+          <VoiceReportModal
+            reportData={reportData}
+            routes={processRoutes}
+            onApply={setReportData}
+            onClose={() => setVoiceOpen(false)}
+          />
+        </Suspense>
       )}
       <ConfirmDialog
         isOpen={showConfirm}
