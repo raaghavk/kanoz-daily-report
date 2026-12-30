@@ -64,7 +64,10 @@ export async function savePartMachines(client, { orgId, plantId, partId, machine
     )
     if (ins.error) throw ins.error
   }
-  // Keep the old single default in sync when that column exists (after #92's migration).
+  // Keep default_machine_id in sync only when a min-stock row already exists.
+  // Do not insert a new plant_config just to store the machine — Home / the
+  // parts list treat any config row as "min is set", and min_stock_level 0
+  // with zero inventory shows as low stock for a part that was never stocked in.
   const one = ids.length === 1 ? ids[0] : null
   const { data: existing } = await client
     .from('spare_parts_plant_config')
@@ -78,15 +81,6 @@ export async function savePartMachines(client, { orgId, plantId, partId, machine
       .update({ default_machine_id: one })
       .eq('id', existing.id)
     if (upd.error && !/default_machine_id|column/i.test(upd.error.message || '')) throw upd.error
-  } else if (one) {
-    const ins = await client.from('spare_parts_plant_config').insert([{
-      org_id: orgId,
-      plant_id: plantId,
-      part_id: partId,
-      min_stock_level: 0,
-      default_machine_id: one,
-    }])
-    if (ins.error && !/default_machine_id|column/i.test(ins.error.message || '')) throw ins.error
   }
 }
 
