@@ -16,6 +16,8 @@ export const VAD_BYTES_HINT = 1.9e6
 
 export const WASM_URL = '/tinyasr/tinyasr.wasm'
 export const WASM_RELAXED_URL = '/tinyasr/tinyasr-relaxed.wasm'
+export const WASM_BYTES_HINT = 885977
+export const WASM_RELAXED_BYTES_HINT = 881201
 
 export const CACHE_NAME = 'kanoz-tinyasr-v1'
 export const IDB_NAME = 'kanoz-tinyasr'

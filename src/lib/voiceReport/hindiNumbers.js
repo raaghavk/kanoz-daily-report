@@ -1,15 +1,16 @@
 /**
- * Parse Hindi / Hinglish number words and digits.
- * Understands: पचास, साढ़े बारह, डेढ़, ढाई, 12.5, बारह दशमलव पांच, चार हजार पांच सौ.
+ * Parse Hindi / Hinglish / English number words and digits.
+ * Understands: पचास, साढ़े बारह, डेढ़, ढाई, सवा तीन, पौने दो, साढ़े तीन सौ,
+ * निन्यानवे, 12.5, १२००, 1200kg, fifty five, three, बारह दशमलव पांच.
  */
 
 const ONES = {
   शून्य: 0, zero: 0,
-  एक: 1, ek: 1, एकम: 1,
-  दो: 2, do: 2, दू: 2,
-  तीन: 3, teen: 3, tin: 3,
-  चार: 4, char: 4, chaar: 4,
-  पांच: 5, पाँच: 5, panch: 5, paanch: 5,
+  एक: 1, ek: 1, एकम: 1, one: 1,
+  दो: 2, do: 2, दू: 2, two: 2,
+  तीन: 3, teen: 3, tin: 3, three: 3,
+  चार: 4, char: 4, chaar: 4, four: 4,
+  पांच: 5, पाँच: 5, panch: 5, paanch: 5, five: 5,
   छह: 6, छे: 6, छः: 6, chhe: 6, chhah: 6, six: 6,
   सात: 7, saat: 7, seven: 7,
   आठ: 8, aath: 8, ath: 8, eight: 8,
@@ -48,15 +49,18 @@ const COMPOUND = {
   इकसठ: 61, बासठ: 62, तिरसठ: 63, चौंसठ: 64, पैंसठ: 65, छियासठ: 66, सड़सठ: 67, अड़सठ: 68, उनहत्तर: 69,
   इकहत्तर: 71, बहत्तर: 72, तिहत्तर: 73, चौहत्तर: 74, पचहत्तर: 75, छिहत्तर: 76, सतहत्तर: 77, अठहत्तर: 78, उनासी: 79,
   इक्यासी: 81, बयासी: 82, तिरासी: 83, चौरासी: 84, पचासी: 85, छियासी: 86, सतासी: 87, अठासी: 88, नवासी: 89,
-  इक्यानबे: 91, बानबे: 92, तिरानबे: 93, चौरानबे: 94, पंचानबे: 95, छियानबे: 96, सत्तानबे: 97, अट्ठानबे: 98, निन्यानबे: 99,
+  इक्यानबे: 91, बानबे: 92, तिरानबे: 93, चौरानबे: 94, पंचानबे: 95, छियानबे: 96, सत्तानबे: 97, अट्ठानबे: 98,
+  निन्यानबे: 99, निन्यानवे: 99,
 }
 
 const SPECIAL = {
-  डेढ़: 1.5, देढ़: 1.5, dedh: 1.5,
-  ढाई: 2.5, dhai: 2.5, अढ़ाई: 2.5,
+  डेढ़: 1.5, देढ़: 1.5, डेढ: 1.5, देढ: 1.5, dedh: 1.5,
+  ढाई: 2.5, dhai: 2.5, अढ़ाई: 2.5, अढाई: 2.5,
 }
 
 const HALF_PREFIX = new Set(['साढ़े', 'साढे', 'sadhe', 'saade', 'sare'])
+const QUARTER_PREFIX = new Set(['सवा', 'sawa', 'sava'])
+const THREE_QUARTER_PREFIX = new Set(['पौने', 'paune', 'pawne'])
 const DOT = new Set(['दशमलव', 'decimal', 'point', 'डॉट'])
 const SCALE = {
   सौ: 100, hundred: 100, sau: 100,
@@ -64,25 +68,66 @@ const SCALE = {
   लाख: 100000, lakh: 100000,
 }
 
+const DEV_DIGIT = { '०': '0', '१': '1', '२': '2', '३': '3', '४': '4', '५': '5', '६': '6', '७': '7', '८': '8', '९': '9' }
 const DIGIT_RE = /^-?\d+(?:[.,]\d+)?$/
 
-export function normalizeToken(raw) {
-  return String(raw || '')
+const UNIT_ATTACH = 'kilograms|kilogram|kilos|kilo|kg|tonnes|tonne|tons|ton|hours|hour|hrs|hr|litres|liters|litre|liter|ltr|mt|किलोग्राम|किलो|मीट्रिक|टन|घण्टे|घंटे|घंटा|लीटर'
+
+function foldScript(s) {
+  return String(s || '')
+    .normalize('NFD')
+    .replace(/\u093C/g, '') // nukta — डेढ़ → डेढ, हज़ार → हजार, अड़तीस → अडतीस
+    .replace(/\u0901/g, '\u0902') // chandrabindu → anusvara so पाँच → पांच
     .normalize('NFC')
+}
+
+function indexMap(map) {
+  const out = Object.create(null)
+  for (const [k, v] of Object.entries(map)) {
+    out[k] = v
+    out[foldScript(k).toLowerCase()] = v
+    out[k.toLowerCase()] = v
+  }
+  return out
+}
+
+const ONES_IDX = indexMap(ONES)
+const TEENS_IDX = indexMap(TEENS)
+const TENS_IDX = indexMap(TENS)
+const COMPOUND_IDX = indexMap(COMPOUND)
+const SPECIAL_IDX = indexMap(SPECIAL)
+const SCALE_IDX = indexMap(SCALE)
+
+export function normalizeToken(raw) {
+  let s = foldScript(raw)
+    .replace(/[०-९]/g, ch => DEV_DIGIT[ch] ?? ch)
     .replace(/[।!?]+$/g, '')
     .replace(/[।]/g, '')
     .replace(/,(?!\d)/g, '')
     .replace(/\.$/, '')
     .trim()
     .toLowerCase()
+  return s
+}
+
+export function tokenize(text) {
+  return String(text || '')
+    .normalize('NFC')
+    .replace(/[।]/g, ' . ')
+    .replace(/[()[\]{}]/g, ' ')
+    .replace(/-/g, ' ')
+    .replace(new RegExp(`([०-९0-9]+(?:[.,][०-९0-9]+)?)(${UNIT_ATTACH})`, 'gi'), '$1 $2')
+    .split(/[\s,;]+/)
+    .map(t => t.trim())
+    .filter(Boolean)
 }
 
 function atomValue(token) {
-  if (token in ONES) return ONES[token]
-  if (token in TEENS) return TEENS[token]
-  if (token in TENS) return TENS[token]
-  if (token in COMPOUND) return COMPOUND[token]
-  if (token in SPECIAL) return SPECIAL[token]
+  if (token in ONES_IDX) return ONES_IDX[token]
+  if (token in TEENS_IDX) return TEENS_IDX[token]
+  if (token in TENS_IDX) return TENS_IDX[token]
+  if (token in COMPOUND_IDX) return COMPOUND_IDX[token]
+  if (token in SPECIAL_IDX) return SPECIAL_IDX[token]
   if (DIGIT_RE.test(token)) return parseFloat(token.replace(',', '.'))
   return null
 }
@@ -90,8 +135,22 @@ function atomValue(token) {
 export function isNumberishToken(raw) {
   const t = normalizeToken(raw)
   if (!t) return false
-  if (HALF_PREFIX.has(t) || DOT.has(t) || t in SCALE) return true
+  if (HALF_PREFIX.has(t) || QUARTER_PREFIX.has(t) || THREE_QUARTER_PREFIX.has(t) || DOT.has(t) || t in SCALE_IDX) return true
   return atomValue(t) != null
+}
+
+function prefixOf(token) {
+  if (HALF_PREFIX.has(token)) return 0.5
+  if (QUARTER_PREFIX.has(token)) return 0.25
+  if (THREE_QUARTER_PREFIX.has(token)) return -0.25
+  return null
+}
+
+function prefixAlone(frac) {
+  if (frac === 0.5) return 0.5
+  if (frac === 0.25) return 1.25
+  if (frac === -0.25) return 0.75
+  return 0
 }
 
 /**
@@ -100,12 +159,8 @@ export function isNumberishToken(raw) {
  */
 export function parseNumberRun(tokens, start = 0) {
   let i = start
-  let half = false
-  const t0 = normalizeToken(tokens[i])
-  if (HALF_PREFIX.has(t0)) {
-    half = true
-    i++
-  }
+  let frac = prefixOf(normalizeToken(tokens[i]))
+  if (frac != null) i++
 
   let total = 0
   let current = 0
@@ -131,8 +186,8 @@ export function parseNumberRun(tokens, start = 0) {
       continue
     }
 
-    if (t in SCALE) {
-      const scale = SCALE[t]
+    if (t in SCALE_IDX) {
+      const scale = SCALE_IDX[t]
       const n = current === 0 ? 1 : current
       if (scale === 100) current = n * 100
       else {
@@ -146,7 +201,10 @@ export function parseNumberRun(tokens, start = 0) {
 
     const v = atomValue(t)
     if (v == null) break
-    if (Number.isInteger(v) && v >= 100) {
+    if (frac != null) {
+      current += v + frac
+      frac = null
+    } else if (Number.isInteger(v) && v >= 100) {
       current = current === 0 ? v : current + v
     } else {
       current += v
@@ -155,12 +213,12 @@ export function parseNumberRun(tokens, start = 0) {
     i++
   }
 
-  if (!saw && !half) return null
+  if (!saw && frac == null) return null
   let value = total + current
+  if (!saw && frac != null) value = prefixAlone(frac)
   if (decimalDigits) {
     value = parseFloat(`${Math.trunc(value)}.${decimalDigits}`)
   }
-  if (half) value += 0.5
   return { value, tokensConsumed: i - start }
 }
 

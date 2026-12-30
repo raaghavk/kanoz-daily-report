@@ -2,7 +2,7 @@
  * Map a Hindi / Hinglish daily-report transcript onto existing shift-wizard fields.
  * Pure: no I/O. Unmatched fields stay omitted (empty). Does not mutate `context`.
  */
-import { allNumbers, normalizeToken, parseNumberRun } from './hindiNumbers'
+import { allNumbers, normalizeToken, parseNumberRun, tokenize } from './hindiNumbers'
 
 const UNIT = {
   MT: 'mt',
@@ -20,14 +20,22 @@ const UNIT_WORDS = {
   लीटर: UNIT.L, liter: UNIT.L, litre: UNIT.L, liters: UNIT.L, litres: UNIT.L, ltr: UNIT.L, l: UNIT.L,
 }
 
-const SHIFT_A = ['दिन', 'day', 'morning', 'डे', 'डेशिफ्ट', 'एशिफ्ट', 'shift a', 'a shift', 'day shift']
-const SHIFT_B = ['रात', 'night', 'नाइट', 'बीशिफ्ट', 'नाइटशिफ्ट', 'shift b', 'b shift', 'night shift']
+const CLAUSE_BREAKS = new Set(['.', '।', '!', '?', ';', 'और', 'and', 'तथा', 'फिर', 'then'])
+
+const SHIFT_A_PHRASES = [
+  ['दिन', 'शिफ्ट'], ['day', 'shift'], ['morning'], ['morning', 'shift'],
+  ['a', 'shift'], ['shift', 'a'], ['डेशिफ्ट'], ['एशिफ्ट'],
+]
+const SHIFT_B_PHRASES = [
+  ['रात'], ['रात', 'शिफ्ट'], ['night'], ['night', 'shift'], ['नाइट'],
+  ['नाइटशिफ्ट'], ['बीशिफ्ट'], ['b', 'shift'], ['shift', 'b'],
+]
 
 const ISSUE_TYPES = [
   { type: 'Machine', keys: ['मशीन', 'machine', 'mill', 'ब्रेकडाउन', 'breakdown', 'खराब', 'बंद', 'dryer', 'ड्रायर', 'hammer'] },
   { type: 'Labour', keys: ['मजदूर', 'labour', 'labor', 'worker', 'स्टाफ', 'staff'] },
   { type: 'Weather', keys: ['बारिश', 'rain', 'मौसम', 'weather', 'आंधी', 'storm'] },
-  { type: 'Raw Material', keys: ['कच्चा', 'raw material', 'husk', 'हस्क', 'shortage', 'माल नहीं'] },
+  { type: 'Raw Material', keys: ['कच्चा', 'raw material', 'husk', 'हस्क', 'shortage'] },
   { type: 'Electrical', keys: ['बिजली', 'power', 'electrical', 'मीटर', 'powercut', 'पावर कट'] },
 ]
 
@@ -37,30 +45,59 @@ const SEVERITY = [
   { severity: 'low', keys: ['low', 'हल्की', 'minor'] },
 ]
 
-function tokenize(text) {
-  return String(text || '')
-    .normalize('NFC')
-    .replace(/[।]/g, ' . ')
-    .replace(/[()[\]{}]/g, ' ')
-    .split(/[\s,;]+/)
-    .map(t => t.trim())
-    .filter(Boolean)
+const NEGATION = new Set(['नहीं', 'नही', 'nahi', 'no', 'not', 'नहीँ'])
+
+export function editDistance(a, b) {
+  const s = String(a || '')
+  const t = String(b || '')
+  if (s === t) return 0
+  if (Math.abs(s.length - t.length) > 2) return 99
+  const m = s.length
+  const n = t.length
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0))
+  for (let i = 0; i <= m; i++) dp[i][0] = i
+  for (let j = 0; j <= n; j++) dp[0][j] = j
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = s[i - 1] === t[j - 1] ? 0 : 1
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost)
+    }
+  }
+  return dp[m][n]
 }
 
-function normName(s) {
-  return String(s || '')
-    .normalize('NFC')
-    .toLowerCase()
-    .replace(/[\s\-_.]/g, '')
+function fuzzyTokenEq(a, b) {
+  if (!a || !b) return false
+  if (a === b) return true
+  if (a.length >= 3 && b.length >= 3 && (a.includes(b) || b.includes(a))) return true
+  if (a.length >= 3 && b.length >= 3 && editDistance(a, b) <= 1) return true
+  return false
+}
+
+function isClauseBreak(raw) {
+  const t = normalizeToken(raw)
+  return CLAUSE_BREAKS.has(t) || CLAUSE_BREAKS.has(String(raw || '').trim())
+}
+
+export function clauseRange(tokens, idx) {
+  let start = idx
+  let end = idx
+  while (start > 0 && !isClauseBreak(tokens[start - 1])) start--
+  while (end < tokens.length - 1 && !isClauseBreak(tokens[end])) end++
+  if (isClauseBreak(tokens[end])) end -= 1
+  return [start, end]
+}
+
+function inClause(qtys, tokens, tokenIndex) {
+  const [lo, hi] = clauseRange(tokens, tokenIndex)
+  return qtys.filter(q => q.index >= lo && q.index <= hi)
 }
 
 function blob(text) {
-  return normName(text)
-}
-
-function includesAny(hay, keys) {
-  const h = blob(hay)
-  return keys.some(k => h.includes(normName(k)))
+  return String(text || '')
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[\s\-_.]/g, '')
 }
 
 function unitAt(tokens, i) {
@@ -102,6 +139,33 @@ function nearestQty(qtys, tokenIndex, unit, maxDist = 8) {
   return best
 }
 
+function nearestQtyInClause(qtys, tokens, tokenIndex, unit, maxDist = 10) {
+  return nearestQty(inClause(qtys, tokens, tokenIndex), tokenIndex, unit, maxDist)
+}
+
+/** Bind a quantity to `ownerIdx` only if no rival keyword is closer. */
+function nearestOwnedQty(qtys, tokens, ownerIdx, rivalIdxs, unit, maxDist = 10) {
+  const local = inClause(qtys, tokens, ownerIdx)
+  const owned = local.filter(q => {
+    if (unit && q.unit && q.unit !== unit) return false
+    const myDist = Math.min(
+      Math.abs(q.index - ownerIdx),
+      Math.abs(q.index + q.length - 1 - ownerIdx),
+    )
+    if (myDist > maxDist) return false
+    for (const r of rivalIdxs || []) {
+      if (r == null || r < 0 || r === ownerIdx) continue
+      const rDist = Math.min(
+        Math.abs(q.index - r),
+        Math.abs(q.index + q.length - 1 - r),
+      )
+      if (rDist < myDist) return false
+    }
+    return true
+  })
+  return nearestQty(owned, ownerIdx, unit, maxDist)
+}
+
 function findToken(tokens, pred) {
   for (let i = 0; i < tokens.length; i++) {
     if (pred(normalizeToken(tokens[i]), i, tokens)) return i
@@ -109,17 +173,68 @@ function findToken(tokens, pred) {
   return -1
 }
 
-function matchCatalog(transcript, items, getName, extraKeys = () => []) {
-  const hay = blob(transcript)
+function hasPhrase(tokens, phrase) {
+  if (!phrase.length) return false
+  const want = phrase.map(normalizeToken)
+  for (let i = 0; i <= tokens.length - want.length; i++) {
+    if (want.every((p, j) => normalizeToken(tokens[i + j]) === p)) return true
+  }
+  return false
+}
+
+function phraseToTokens(s) {
+  return tokenize(s).map(normalizeToken).filter(Boolean)
+}
+
+function findPhraseIndex(tokens, phrase) {
+  const want = phrase.map(normalizeToken).filter(Boolean)
+  if (!want.length) return -1
+  for (let i = 0; i <= tokens.length - want.length; i++) {
+    const ok = want.every((p, j) => fuzzyTokenEq(normalizeToken(tokens[i + j]), p))
+    if (ok) return i
+  }
+  return -1
+}
+
+function mentionIndex(tokens, phrases) {
+  const ranked = [...phrases].sort((a, b) => b.length - a.length || b.join('').length - a.join('').length)
+  let best = -1
+  let bestLen = 0
+  for (const p of ranked) {
+    const idx = findPhraseIndex(tokens, p)
+    if (idx >= 0 && p.length > bestLen) {
+      best = idx
+      bestLen = p.length
+    }
+  }
+  return best
+}
+
+function matchCatalog(tokens, items, getName, extraKeys = () => []) {
   const hits = []
   for (const item of items || []) {
     const name = getName(item)
-    if (!name) continue
-    const n = normName(name)
-    const keys = [n, ...extraKeys(item).map(normName)].filter(k => k.length >= 3)
-    if (keys.some(k => hay.includes(k))) hits.push(item)
+    const extras = extraKeys(item) || []
+    const phrases = [name, ...extras].filter(Boolean).map(phraseToTokens).filter(p => p.length)
+    const idx = mentionIndex(tokens, phrases)
+    if (idx >= 0) hits.push({ item, index: idx })
   }
   return hits
+}
+
+function nearbyNegation(tokens, idx) {
+  const lo = Math.max(0, idx - 3)
+  const hi = Math.min(tokens.length - 1, idx + 4)
+  for (let i = lo; i <= hi; i++) {
+    const t = normalizeToken(tokens[i])
+    if (NEGATION.has(t)) return true
+    if (t === 'कोई') {
+      for (let j = i; j <= Math.min(hi, i + 3); j++) {
+        if (NEGATION.has(normalizeToken(tokens[j]))) return true
+      }
+    }
+  }
+  return false
 }
 
 const MACHINE_ALIASES = (m) => {
@@ -127,9 +242,9 @@ const MACHINE_ALIASES = (m) => {
   const t = (m.machine_type || '').toLowerCase()
   const extra = []
   const blobAll = `${n} ${t}`
-  if (/hammer/.test(blobAll)) extra.push('हैमर', 'हैमर मिल', 'hammer mill', 'hammer')
+  if (/hammer/.test(blobAll)) extra.push('हैमर', 'हैमर मिल', 'हैमा मिल', 'हेमर मिल', 'हैमा', 'हेमर', 'hammer mill', 'hammer')
   if (/log\s*eater|logeater/.test(blobAll)) extra.push('लॉग ईटर', 'लोग ईटर', 'log eater', 'logeater')
-  if (/dryer|drier/.test(blobAll)) extra.push('ड्रायर', 'dryer')
+  if (/dryer|drier/.test(blobAll)) extra.push('ड्रायर', 'ड्रायर', 'dryer')
   if (/pellet/.test(blobAll)) extra.push('पेलेट मिल', 'pellet mill')
   if (/hopper/.test(blobAll)) extra.push('हॉपर', 'hopper')
   if (/mixer/.test(blobAll)) extra.push('मिक्सर', 'mixer')
@@ -139,7 +254,7 @@ const MACHINE_ALIASES = (m) => {
 const MATERIAL_ALIASES = (rm) => {
   const n = (rm.name || '').toLowerCase()
   const extra = []
-  if (/husk/.test(n)) extra.push('हस्क', 'भूसा', 'husk')
+  if (/husk/.test(n)) extra.push('हस्क', 'भूसा', 'bhusa', 'husk')
   if (/saw\s*dust|sawdust/.test(n)) extra.push('सॉ डस्ट', 'बुरादा', 'saw dust', 'sawdust')
   if (/wood\s*log|log/.test(n)) extra.push('लॉग', 'लकड़ी', 'wood log', 'wood')
   if (/bagasse/.test(n)) extra.push('बगास', 'bagasse')
@@ -192,6 +307,12 @@ function toMt(value, unit) {
   return value
 }
 
+function qtyForMaterial(qtys, tokens, idx) {
+  return nearestQtyInClause(qtys, tokens, idx, UNIT.KG, 10)
+    || nearestQtyInClause(qtys, tokens, idx, UNIT.MT, 10)
+    || nearestQty(qtys.filter(q => q.unit === UNIT.KG || q.unit === UNIT.MT), idx, null, 6)
+}
+
 /**
  * @param {string} transcript
  * @param {object} [context]
@@ -207,9 +328,9 @@ export function parseVoiceReport(transcript, context = {}) {
   const qtys = quantities(tokens)
   const hay = blob(text)
 
-  // --- shift ---
-  if (includesAny(text, SHIFT_B)) fields.shift = 'B'
-  else if (includesAny(text, SHIFT_A)) fields.shift = 'A'
+  // --- shift (token / phrase, not substring) ---
+  if (SHIFT_B_PHRASES.some(p => hasPhrase(tokens, p))) fields.shift = 'B'
+  else if (SHIFT_A_PHRASES.some(p => hasPhrase(tokens, p))) fields.shift = 'A'
 
   // --- power meter ---
   const START_POWER_KEYS = new Set(['शुरू', 'start', 'opening', 'शुरुआत', 'शुरु'])
@@ -229,7 +350,6 @@ export function parseVoiceReport(transcript, context = {}) {
       if (q) fields.end_power_reading = q.value
     }
     if (fields.start_power_reading == null || fields.end_power_reading == null) {
-      // "शुरू X अंत Y" — take the two largest nearby un-united numbers
       const powerNums = qtys.filter(q => !q.unit)
       if (powerNums.length >= 2 && fields.start_power_reading == null && fields.end_power_reading == null) {
         fields.start_power_reading = powerNums[0].value
@@ -238,45 +358,60 @@ export function parseVoiceReport(transcript, context = {}) {
     }
   }
 
-  // --- machines ---
-  const machines = matchCatalog(text, context.machines, m => m.name, MACHINE_ALIASES)
+  // --- catalog hits (needed before binding hours so rivals can steal) ---
+  const machineHits = matchCatalog(tokens, context.machines, m => m.name, MACHINE_ALIASES)
+  const equipment = context.equipment || context.diesel || []
+  const eqHits = matchCatalog(tokens, equipment, e => e.equipment_name || e.name, EQUIP_ALIASES)
   const machineFields = []
-  const hoursKeyword = findToken(tokens, t => t in { घंटे: 1, घंटा: 1, घण्टे: 1, hour: 1, hours: 1, hrs: 1, hr: 1 })
-  const breakdownIdx = findToken(tokens, (t, i, ts) => {
-    const w = `${t} ${normalizeToken(ts[i + 1])} ${normalizeToken(ts[i - 1])}`
-    return /ब्रेकडाउन|breakdown|खराब घंट|idle/.test(w)
-  })
+  const hourQtys = qtys.filter(q => q.unit === UNIT.HR)
+  const litreQtys = qtys.filter(q => q.unit === UNIT.L)
   const didNotRun = /नहीं चली|नही चली|did not run|no production|बंद रही|नहीं चला/.test(text)
+  const globalBdIdx = findToken(tokens, (t, i, ts) => {
+    const w = `${t} ${normalizeToken(ts[i + 1])} ${normalizeToken(ts[i - 1])}`
+    return /ब्रेकडाउन|breakdown|खराब घंट|idle/.test(w) && !nearbyNegation(ts, i)
+  })
 
-  const hourQtys = qtys.filter(q => q.unit === UNIT.HR || (!q.unit && hoursKeyword >= 0 && Math.abs(q.index - hoursKeyword) <= 6))
-
-  if (machines.length) {
-    for (const m of machines) {
-      const nameIdx = tokens.findIndex(t => blob(m.name).includes(normName(t)) && normName(t).length >= 3)
-      const q = nameIdx >= 0
-        ? nearestQty(hourQtys.length ? hourQtys : qtys, nameIdx, UNIT.HR, 10)
-        : hourQtys[0] || null
+  if (machineHits.length) {
+    for (const { item: m, index: nameIdx } of machineHits) {
+      const rivals = [
+        ...machineHits.map(h => h.index).filter(i => i !== nameIdx),
+        ...eqHits.map(h => h.index),
+      ]
+      const q = nearestOwnedQty(hourQtys, tokens, nameIdx, rivals, UNIT.HR, 10)
+        || nearestOwnedQty(qtys, tokens, nameIdx, rivals, UNIT.HR, 8)
       const row = { id: m.id, name: m.name }
-      if (didNotRun && machines.length === 1) {
+      const [clo, chi] = clauseRange(tokens, nameIdx)
+      const clauseDidNotRun = tokens.slice(clo, chi + 1).join(' ').match(/नहीं चली|नही चली|did not run|no production|बंद रही|नहीं चला/)
+      if ((clauseDidNotRun || (didNotRun && machineHits.length === 1)) && !q) {
         row.did_not_run = true
       } else if (q) {
         row.hours = q.value
         row.did_not_run = false
       }
-      if (breakdownIdx >= 0) {
-        const bq = nearestQty(qtys, breakdownIdx, UNIT.HR, 8) || nearestQty(qtys, breakdownIdx, null, 4)
+      const bdIdx = findToken(tokens, (t, i, ts) => {
+        if (i < clo || i > chi) return false
+        const w = `${t} ${normalizeToken(ts[i + 1])} ${normalizeToken(ts[i - 1])}`
+        return /ब्रेकडाउन|breakdown|खराब घंट|idle/.test(w) && !nearbyNegation(ts, i)
+      })
+      const bdAt = bdIdx >= 0 ? bdIdx : globalBdIdx
+      if (bdAt >= 0) {
+        const bq = nearestQtyInClause(qtys, tokens, bdAt, UNIT.HR, 8)
+          || nearestQtyInClause(qtys, tokens, bdAt, null, 4)
         if (bq) row.breakdown_hrs = bq.value
       }
-      const fromIdx = findToken(tokens, (t, i, ts) => t === 'से' || t === 'from' || normalizeToken(ts[i]) === 'से')
+      const fromIdx = findToken(tokens, (t, i) => {
+        if (i < clo || i > chi) return false
+        return t === 'से' || t === 'from'
+      })
       if (fromIdx >= 0) {
         const left = parseTimeToken(tokens[fromIdx - 1]) || parseTimeToken(tokens[fromIdx - 2])
         const right = parseTimeToken(tokens[fromIdx + 1]) || parseTimeToken(tokens[fromIdx + 2])
         if (left) row.from_time = left
         if (right) row.to_time = right
       }
-      if (row.hours != null || row.from_time || row.did_not_run) machineFields.push(row)
+      if (row.hours != null || row.from_time || row.did_not_run || row.breakdown_hrs != null) machineFields.push(row)
     }
-  } else if (hourQtys.length && /मशीन|machine|mill|हैमर|ड्रायर/.test(hay)) {
+  } else if (hourQtys.length && /मशीन|machine|mill|हैमर|हैमा|ड्रायर/.test(hay)) {
     unmatched.push('machine_hours')
   }
 
@@ -288,9 +423,11 @@ export function parseVoiceReport(transcript, context = {}) {
     return /उत्पादन|प्रोडक्शन|production|पेलेट|pellet|output/.test(w)
   })
   if (prodIdx >= 0 || /उत्पादन|प्रोडक्शन|production/.test(hay)) {
-    const q = (prodIdx >= 0 ? nearestQty(qtys, prodIdx, UNIT.MT, 10) : null)
+    const local = prodIdx >= 0 ? inClause(qtys, tokens, prodIdx) : qtys
+    const q = (prodIdx >= 0 ? nearestQty(local, prodIdx, UNIT.MT, 10) : null)
+      || local.find(x => x.unit === UNIT.MT)
       || qtys.find(x => x.unit === UNIT.MT)
-      || (prodIdx >= 0 ? nearestQty(qtys, prodIdx, null, 6) : null)
+      || (prodIdx >= 0 ? nearestQty(local, prodIdx, null, 6) : null)
     if (q) {
       fields.production = [{
         quantity: toMt(q.value, q.unit),
@@ -300,15 +437,13 @@ export function parseVoiceReport(transcript, context = {}) {
     }
   }
 
-  // --- raw materials (kg) ---
-  const materials = matchCatalog(text, context.rawMaterials, rm => rm.name, MATERIAL_ALIASES)
-  const usedIdx = findToken(tokens, t => /यूज|used|उपयोग|खपा|use/.test(t))
-  if (materials.length) {
-    fields.rawMaterials = materials.map(rm => {
-      const idx = tokens.findIndex(t => normName(rm.name).includes(normName(t)) && normName(t).length >= 3)
-      const q = (idx >= 0 ? nearestQty(qtys, idx, UNIT.KG, 10) : null)
-        || (idx >= 0 ? nearestQty(qtys, idx, UNIT.MT, 10) : null)
-        || (usedIdx >= 0 ? nearestQty(qtys, usedIdx, UNIT.KG, 8) : null)
+  // --- raw materials (kg) — keyword and quantity in any order ---
+  const materialHits = matchCatalog(tokens, context.rawMaterials, rm => rm.name, MATERIAL_ALIASES)
+  const usedIdx = findToken(tokens, t => /यूज|used|उपयोग|खपा|use|इस्तेमाल|इस्तमाल/.test(t))
+  if (materialHits.length) {
+    fields.rawMaterials = materialHits.map(({ item: rm, index: idx }) => {
+      const q = qtyForMaterial(qtys, tokens, idx)
+        || (usedIdx >= 0 ? nearestQtyInClause(qtys, tokens, usedIdx, UNIT.KG, 8) : null)
       const usedKg = q ? toKg(q.value, q.unit || UNIT.KG) : null
       return { id: rm.id, name: rm.name, used: usedKg }
     }).filter(r => r.used != null)
@@ -318,14 +453,14 @@ export function parseVoiceReport(transcript, context = {}) {
   // --- processing ---
   const routes = context.processRoutes || context.routes || []
   const routeHits = matchCatalog(
-    text,
+    tokens,
     routes,
     r => `${r.name || ''} ${r.input_material_name || ''} ${r.output_material_name || ''}`,
     r => [r.input_material_name, r.output_material_name, r.name].filter(Boolean),
   )
   if (routeHits.length && /प्रोसेस|processing|in-house|इनहाउस|चलाया|convert/.test(hay)) {
     const qIn = qtys.find(q => q.unit === UNIT.KG) || qtys.find(q => q.unit === UNIT.MT)
-    const r = routeHits[0]
+    const r = routeHits[0].item
     fields.processing = [{
       route_id: r.id,
       route_name: r.name,
@@ -336,24 +471,27 @@ export function parseVoiceReport(transcript, context = {}) {
     }]
   }
 
-  // --- diesel / equipment ---
-  const equipment = context.equipment || context.diesel || []
-  const eqHits = matchCatalog(text, equipment, e => e.equipment_name || e.name, EQUIP_ALIASES)
+  // --- diesel / equipment (hours bound to nearest keyword in this clause) ---
   const dieselTalk = /डीजल|diesel|डीज़ल/.test(hay)
-  const litreQtys = qtys.filter(q => q.unit === UNIT.L)
   if (dieselTalk || eqHits.length) {
     const added = /डाला|filled|added|top.?up|भरा/.test(hay)
     const used = /यूज|used|खपा|जला|consumed/.test(hay) || !added
-    const litres = litreQtys[0] || (dieselTalk ? qtys.find(q => !q.unit) : null)
-    const hrs = hourQtys[0]
-    const target = eqHits[0] || equipment[0]
+    const dieselWord = findToken(tokens, t => /डीजल|diesel|डीज़ल|जेनरेटर|जनरेटर|generator/.test(t))
+    const anchor = eqHits[0]?.index ?? dieselWord
+    const machineRivals = machineHits.map(h => h.index)
+    const litres = (anchor >= 0 ? nearestOwnedQty(litreQtys, tokens, anchor, machineRivals, UNIT.L, 10) : null)
+      || (dieselTalk && litreQtys.length === 1 ? litreQtys[0] : null)
+    const hrs = anchor >= 0
+      ? nearestOwnedQty(hourQtys, tokens, anchor, machineRivals, UNIT.HR, 8)
+      : null
+    const target = eqHits[0]?.item || equipment[0]
     if (target && (litres || hrs)) {
       fields.diesel = [{
         id: target.id,
         name: target.equipment_name || target.name,
         used: used && litres ? litres.value : undefined,
         added: added && litres ? litres.value : undefined,
-        hours: hrs && eqHits.length ? hrs.value : undefined,
+        hours: hrs && (eqHits.length || dieselTalk) ? hrs.value : undefined,
       }]
     }
   }
@@ -362,30 +500,43 @@ export function parseVoiceReport(transcript, context = {}) {
   if (/वेस्टेज|wastage|फालतू|बर्बाद/.test(hay)) {
     const q = qtys.find(x => x.unit === UNIT.MT) || qtys.find(x => x.unit === UNIT.KG)
     const pellets = context.pelletStock || context.pelletTypes || []
-    const hit = matchCatalog(text, pellets, p => p.name)[0] || pellets[0]
+    const hit = matchCatalog(tokens, pellets, p => p.name)[0]?.item || pellets[0]
     if (hit && q) {
       fields.pelletStock = [{ id: hit.id, name: hit.name, wastage: toMt(q.value, q.unit) }]
     }
   }
 
-  // --- issues ---
+  // --- issues (skip negated clauses) ---
   const issueTalk = /इश्यू|issue|समस्या|प्रॉब्लम|problem|खराब|ब्रेकडाउन|breakdown/.test(hay)
   if (issueTalk) {
-    let type = 'Other'
-    for (const it of ISSUE_TYPES) {
-      if (includesAny(text, it.keys)) { type = it.type; break }
+    const triggerIdx = findToken(tokens, (t, i, ts) => {
+      const w = `${t} ${normalizeToken(ts[i + 1])}`
+      return /इश्यू|issue|समस्या|प्रॉब्लम|problem|खराब|ब्रेकडाउन|breakdown/.test(w)
+        && !nearbyNegation(ts, i)
+    })
+    if (triggerIdx >= 0) {
+      let type = 'Other'
+      for (const it of ISSUE_TYPES) {
+        const keys = it.keys.flatMap(k => phraseToTokens(k))
+        if (hasPhrase(tokens, keys) || it.keys.some(k => hasPhrase(tokens, phraseToTokens(k)))) {
+          const kIdx = mentionIndex(tokens, it.keys.map(phraseToTokens))
+          if (kIdx >= 0 && nearbyNegation(tokens, kIdx) && it.type === 'Machine') continue
+          type = it.type
+          break
+        }
+      }
+      let severity = 'medium'
+      for (const s of SEVERITY) {
+        if (s.keys.some(k => hasPhrase(tokens, phraseToTokens(k)))) { severity = s.severity; break }
+      }
+      const machine = machineHits[0]?.item
+      fields.issues = [{
+        type,
+        severity,
+        description: text,
+        machine_id: type === 'Machine' ? (machine?.id || null) : null,
+      }]
     }
-    let severity = 'medium'
-    for (const s of SEVERITY) {
-      if (includesAny(text, s.keys)) { severity = s.severity; break }
-    }
-    const machine = machines[0]
-    fields.issues = [{
-      type,
-      severity,
-      description: text,
-      machine_id: type === 'Machine' ? (machine?.id || null) : null,
-    }]
   }
 
   // --- handover / remarks ---
@@ -405,4 +556,4 @@ export function parseHindiNumber(text) {
   return run ? run.value : null
 }
 
-export { hoursToRange }
+export { hoursToRange, tokenize }

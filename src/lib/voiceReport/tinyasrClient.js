@@ -6,9 +6,13 @@ import { loadCachedBuffer } from './modelCache'
 import {
   MODEL_URL, VAD_URL, MODEL_FILE, MODEL_LANG,
   MODEL_BYTES_HINT, VAD_BYTES_HINT,
-  WASM_URL, WASM_RELAXED_URL,
+  WASM_URL, WASM_RELAXED_URL, WASM_RELAXED_BYTES_HINT,
 } from './models'
 import { getVoiceSupportError, micDeniedMessage } from './support'
+import {
+  MIC_AUDIO_CONSTRAINTS, MAX_LISTEN_MS,
+  combineDownloadProgress, createWaiter, rejectAllWaiters, stopStream,
+} from './sessionUtils'
 
 function wordsToText(words) {
   if (!Array.isArray(words)) return ''
@@ -44,24 +48,34 @@ this.t=t-n;this.p=c[n-1];this.q=x[n-1];
 if(this.o.length>=640){const o=Float32Array.from(this.o);this.o=[];this.port.postMessage(o,[o.buffer])}return true}}
 registerProcessor("kanoz-tinyasr-resample",P)`
 
+async function requestMicPermission() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...MIC_AUDIO_CONSTRAINTS } })
+  stopStream(stream)
+}
+
 async function openMic(onChunk) {
   const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
+    audio: { ...MIC_AUDIO_CONSTRAINTS },
   })
   const AC = window.AudioContext || window.webkitAudioContext
-  const ctx = new AC()
+  let ctx
   const blob = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'text/javascript' }))
   try {
+    ctx = new AC()
     await ctx.audioWorklet.addModule(blob)
+    const src = ctx.createMediaStreamSource(stream)
+    const node = new AudioWorkletNode(ctx, 'kanoz-tinyasr-resample')
+    node.port.onmessage = (ev) => onChunk(ev.data)
+    src.connect(node)
+    if (ctx.state === 'suspended') await ctx.resume()
+    return { stream, ctx, node }
+  } catch (err) {
+    stopStream(stream)
+    try { await ctx?.close() } catch { /* */ }
+    throw err
   } finally {
     URL.revokeObjectURL(blob)
   }
-  const src = ctx.createMediaStreamSource(stream)
-  const node = new AudioWorkletNode(ctx, 'kanoz-tinyasr-resample')
-  node.port.onmessage = (ev) => onChunk(ev.data)
-  src.connect(node)
-  if (ctx.state === 'suspended') await ctx.resume()
-  return { stream, ctx, node }
 }
 
 function closeMic(mic) {
@@ -83,6 +97,13 @@ export class TinyAsrSession {
     this.ready = false
     this.modelLoaded = false
     this._waiters = {}
+    this._dl = {}
+    this._listenTimer = null
+  }
+
+  _failWaiters(err) {
+    rejectAllWaiters(this._waiters, err)
+    this.onError(err)
   }
 
   _emitText() {
@@ -111,17 +132,29 @@ export class TinyAsrSession {
     const support = getVoiceSupportError()
     if (support) throw new Error(support)
 
-    this.onStatus({ phase: 'downloading', label: 'Downloading speech engine…', loaded: 0, total: 1 })
+    this._dl = {
+      wasm: { loaded: 0, total: WASM_RELAXED_BYTES_HINT },
+      [VAD_URL]: { loaded: 0, total: VAD_BYTES_HINT },
+      [MODEL_URL]: { loaded: 0, total: MODEL_BYTES_HINT },
+    }
+    this.onStatus({
+      phase: 'downloading',
+      label: 'Downloading speech engine…',
+      ...combineDownloadProgress(this._dl),
+    })
 
     const progress = ({ loaded, total, url, cached }) => {
+      const slot = String(url || '').includes('tinyasr') ? 'wasm' : url
+      this._dl[slot] = { loaded, total: total || loaded }
+      const sum = combineDownloadProgress(this._dl)
       const name = String(url || '').includes('hi-mr-ur') ? 'Hindi model'
         : String(url || '').includes('silero') ? 'VAD'
           : 'Engine'
       this.onStatus({
         phase: 'downloading',
         label: cached ? `${name} cached` : `Downloading ${name}…`,
-        loaded,
-        total: total || loaded,
+        loaded: sum.loaded,
+        total: sum.total || 1,
         cached: !!cached,
       })
     }
@@ -136,27 +169,28 @@ export class TinyAsrSession {
 
     this.worker = new Worker(new URL('./tinyasr.worker.js', import.meta.url), { type: 'module' })
     this.worker.onerror = (e) => {
-      this.onError(new Error(e.message || 'Speech worker failed'))
+      this._failWaiters(new Error(e.message || 'Speech worker failed'))
     }
     this.worker.onmessage = (ev) => {
       const m = ev.data
-      if (m.type === 'ready') this._waiters.ready?.()
-      else if (m.type === 'loaded') this._waiters.loaded?.()
+      if (m.type === 'ready') this._waiters.ready?.resolve()
+      else if (m.type === 'loaded') this._waiters.loaded?.resolve()
       else if (m.type === 'events') this._applyEvents(m.ev)
-      else if (m.type === 'stopped') this._waiters.stopped?.()
+      else if (m.type === 'stopped') this._waiters.stopped?.resolve()
       else if (m.type === 'progress') {
         this.onStatus({ phase: 'transcribing', label: `Transcribing… ${Math.round(100 * m.done)}%`, progress: m.done })
       } else if (m.type === 'filedone') {
-        this._waiters.filedone?.(m)
+        this._waiters.filedone?.resolve(m)
       } else if (m.type === 'error') {
-        this.onError(new Error(m.text || 'Speech engine error'))
+        this._failWaiters(new Error(m.text || 'Speech engine error'))
       }
     }
 
-    const wait = (key) => new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error('Speech engine timed out')), 120000)
-      this._waiters[key] = () => { clearTimeout(t); resolve() }
-    })
+    const wait = (key, ms = 120000) => {
+      const w = createWaiter(ms)
+      this._waiters[key] = w
+      return w.promise
+    }
 
     const wasmBuf = wasm instanceof ArrayBuffer ? wasm : wasm.buffer
     const vadU8 = vad instanceof Uint8Array ? vad : new Uint8Array(vad)
@@ -172,6 +206,7 @@ export class TinyAsrSession {
 
   async startListening() {
     try {
+      await requestMicPermission()
       await this._ensureEngine()
       this.pcm = []
       this.partial = ''
@@ -183,6 +218,10 @@ export class TinyAsrSession {
         this.pcm.push(chunk.slice())
         this.worker.postMessage({ type: 'audio', x: chunk }, [chunk.buffer])
       })
+      clearTimeout(this._listenTimer)
+      this._listenTimer = setTimeout(() => {
+        this.onStatus({ phase: 'time-limit', label: 'Recording limit reached' })
+      }, MAX_LISTEN_MS)
     } catch (err) {
       closeMic(this.mic)
       this.mic = null
@@ -190,12 +229,14 @@ export class TinyAsrSession {
         ? micDeniedMessage(err)
         : (err?.message || String(err))
       const wrapped = new Error(msg)
-      this.onError(wrapped)
+      this._failWaiters(wrapped)
       throw wrapped
     }
   }
 
   async stopListening() {
+    clearTimeout(this._listenTimer)
+    this._listenTimer = null
     closeMic(this.mic)
     this.mic = null
     this.onStatus({ phase: 'transcribing', label: 'Transcribing…', progress: 0 })
@@ -204,11 +245,10 @@ export class TinyAsrSession {
     let k = 0
     for (const c of this.pcm) { x.set(c, k); k += c.length }
 
-    const filePromise = new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error('Transcription timed out')), 180000)
-      this._waiters.filedone = (m) => { clearTimeout(t); resolve(m) }
-      this._waiters.stopped = () => {}
-    })
+    const fileWaiter = createWaiter(180000)
+    this._waiters.filedone = fileWaiter
+    this._waiters.stopped = createWaiter(180000)
+    const filePromise = fileWaiter.promise
     this.worker.postMessage({ type: 'stop' })
     if (n > 1600) {
       this.worker.postMessage({ type: 'file', file: MODEL_FILE, lang: MODEL_LANG, x }, [x.buffer])
@@ -225,8 +265,11 @@ export class TinyAsrSession {
   }
 
   dispose() {
+    clearTimeout(this._listenTimer)
+    this._listenTimer = null
     closeMic(this.mic)
     this.mic = null
+    rejectAllWaiters(this._waiters, new Error('Speech session closed'))
     try { this.worker?.terminate() } catch { /* */ }
     this.worker = null
     this.ready = false
@@ -234,4 +277,4 @@ export class TinyAsrSession {
   }
 }
 
-export { wordsToText }
+export { wordsToText, requestMicPermission, openMic, MIC_AUDIO_CONSTRAINTS, MAX_LISTEN_MS }

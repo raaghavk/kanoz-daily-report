@@ -3,6 +3,7 @@ import { X, Mic, MicOff, Loader2, AlertCircle, CheckCircle } from 'lucide-react'
 import { getVoiceSupportError } from '../../lib/voiceReport/support'
 import { parseVoiceReport } from '../../lib/voiceReport/parseVoiceReport'
 import { createVoiceDraft, applyVoiceDraft } from '../../lib/voiceReport/applyVoicePatch'
+import { throttle, formatListenClock, MAX_LISTEN_MS } from '../../lib/voiceReport/sessionUtils'
 
 function formatProposed(row) {
   const v = row.proposed
@@ -50,11 +51,27 @@ export default function VoiceReportModal({ reportData, routes, onApply, onClose 
   const [transcript, setTranscript] = useState('')
   const [draft, setDraft] = useState(null)
   const [errorMsg, setErrorMsg] = useState('')
+  const [elapsedMs, setElapsedMs] = useState(0)
   const sessionRef = useRef(null)
+  const stopRef = useRef(null)
+  const statusThrottle = useRef(null)
+  const textThrottle = useRef(null)
 
   useEffect(() => {
-    return () => { sessionRef.current?.dispose() }
+    return () => {
+      sessionRef.current?.dispose()
+      statusThrottle.current?.cancel?.()
+      textThrottle.current?.cancel?.()
+    }
   }, [])
+
+  useEffect(() => {
+    if (phase !== 'listening') return undefined
+    setElapsedMs(0)
+    const t0 = Date.now()
+    const id = setInterval(() => setElapsedMs(Date.now() - t0), 250)
+    return () => clearInterval(id)
+  }, [phase])
 
   function parseIntoDraft(text) {
     const parsed = parseVoiceReport(text, {
@@ -83,14 +100,25 @@ export default function VoiceReportModal({ reportData, routes, onApply, onClose 
     try {
       const { TinyAsrSession } = await import('../../lib/voiceReport/tinyasrClient')
       sessionRef.current?.dispose()
+      statusThrottle.current?.cancel?.()
+      textThrottle.current?.cancel?.()
+      statusThrottle.current = throttle((s) => {
+        setStatus(s)
+        if (s.phase === 'downloading') setPhase('downloading')
+        if (s.phase === 'listening') setPhase('listening')
+        if (s.phase === 'transcribing') setPhase('transcribing')
+        if (s.phase === 'time-limit') stopRef.current?.()
+      }, 200)
+      textThrottle.current = throttle((text) => setLiveText(text), 200)
       const session = new TinyAsrSession({
         onStatus: (s) => {
-          setStatus(s)
-          if (s.phase === 'downloading') setPhase('downloading')
-          if (s.phase === 'listening') setPhase('listening')
-          if (s.phase === 'transcribing') setPhase('transcribing')
+          if (s.phase === 'time-limit') {
+            stopRef.current?.()
+            return
+          }
+          statusThrottle.current?.(s)
         },
-        onTranscript: (text) => setLiveText(text),
+        onTranscript: (text) => textThrottle.current?.(text),
         onError: (err) => {
           setErrorMsg(err.message || 'Voice error')
           setPhase('error')
@@ -105,6 +133,8 @@ export default function VoiceReportModal({ reportData, routes, onApply, onClose 
   }
 
   async function stop() {
+    statusThrottle.current?.flush?.()
+    textThrottle.current?.flush?.()
     try {
       setPhase('transcribing')
       const text = (await sessionRef.current?.stopListening()) || liveText
@@ -121,6 +151,7 @@ export default function VoiceReportModal({ reportData, routes, onApply, onClose 
       setPhase('error')
     }
   }
+  stopRef.current = stop
 
   function toggleRow(id) {
     setDraft(d => ({
@@ -197,7 +228,10 @@ export default function VoiceReportModal({ reportData, routes, onApply, onClose 
 
           {phase === 'listening' && (
             <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: 13, fontWeight: 700, color: '#2d6a4f', marginBottom: 16 }}>Listening… tap to stop</div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#2d6a4f', marginBottom: 8 }}>Listening… tap to stop</div>
+              <div aria-live="polite" style={{ fontSize: 12, fontWeight: 600, color: '#8a8d7a', marginBottom: 12, fontVariantNumeric: 'tabular-nums' }}>
+                {formatListenClock(elapsedMs, MAX_LISTEN_MS)}
+              </div>
               <button
                 type="button"
                 onClick={stop}
@@ -246,7 +280,7 @@ export default function VoiceReportModal({ reportData, routes, onApply, onClose 
           {phase === 'error' && (
             <div style={{ textAlign: 'center' }}>
               <AlertCircle size={40} color="#d32f2f" />
-              <p style={{ fontSize: 13, color: '#2c2c2c', margin: '12px 0 8px', lineHeight: 1.5 }}>{errorMsg}</p>
+              <p role="alert" style={{ fontSize: 13, color: '#2c2c2c', margin: '12px 0 8px', lineHeight: 1.5 }}>{errorMsg}</p>
               <p style={{ fontSize: 12, color: '#8a8d7a', margin: '0 0 16px' }}>
                 You can keep typing the report manually — nothing was changed.
               </p>

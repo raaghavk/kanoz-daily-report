@@ -51,6 +51,18 @@ async function idbPut(key, buf) {
   }
 }
 
+async function idbDelete(key) {
+  try {
+    const db = await openIdb()
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite')
+      tx.objectStore(IDB_STORE).delete(key)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+  } catch { /* */ }
+}
+
 async function cacheGet(url) {
   try {
     const cache = await caches.open(CACHE_NAME)
@@ -67,6 +79,29 @@ async function cachePut(url, buf) {
     return
   } catch { /* fall through */ }
   await idbPut(url, buf)
+}
+
+export async function cacheEvict(url) {
+  try {
+    const cache = await caches.open(CACHE_NAME)
+    await cache.delete(url)
+  } catch { /* */ }
+  await idbDelete(url)
+}
+
+function assertDecoded(decoded) {
+  const len = decoded?.byteLength ?? decoded?.length ?? 0
+  if (!decoded || len === 0) throw new Error('Downloaded model was empty or corrupt')
+  return decoded
+}
+
+async function decodeOrThrow(buf) {
+  try {
+    return assertDecoded(await gunzip(buf))
+  } catch (err) {
+    const msg = err?.message || 'gunzip failed'
+    throw new Error(`Model file failed to decompress (${msg})`)
+  }
 }
 
 async function fetchWithProgress(url, bytesHint, onProgress) {
@@ -92,15 +127,24 @@ async function fetchWithProgress(url, bytesHint, onProgress) {
 }
 
 /**
- * Fetch `url`, report download progress, gzip-decode, cache the compressed bytes.
+ * Fetch `url`, gzip-decode, then cache the compressed bytes only if decode succeeds.
+ * Corrupt cache entries are evicted and the URL is fetched again.
  */
 export async function loadCachedBuffer(url, { bytesHint = 0, onProgress } = {}) {
   const cached = await cacheGet(url)
   if (cached) {
-    onProgress?.({ loaded: cached.byteLength, total: cached.byteLength, url, cached: true })
-    return gunzip(cached)
+    try {
+      const decoded = await decodeOrThrow(cached)
+      onProgress?.({ loaded: cached.byteLength, total: cached.byteLength, url, cached: true })
+      return decoded
+    } catch {
+      await cacheEvict(url)
+    }
   }
   const compressed = await fetchWithProgress(url, bytesHint, onProgress)
+  const decoded = await decodeOrThrow(compressed)
   await cachePut(url, compressed)
-  return gunzip(compressed)
+  return decoded
 }
+
+export { gunzip, decodeOrThrow }

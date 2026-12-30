@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import VoiceReportModal from '../VoiceReportModal'
 
 vi.mock('../../../lib/voiceReport/tinyasrClient', () => ({
@@ -37,17 +37,15 @@ describe('VoiceReportModal', () => {
     expect(screen.getByText(/nothing is saved until you submit/i)).toBeInTheDocument()
   })
 
-  it('calls onClose from the type-manually path after a support error', () => {
+  it('calls onClose from the type-manually path after a support error', async () => {
     const onClose = vi.fn()
     render(
       <VoiceReportModal reportData={report} routes={[]} onApply={() => {}} onClose={onClose} />,
     )
     fireEvent.click(screen.getByLabelText(/start listening/i))
-    // jsdom typically lacks AudioWorklet / getUserMedia — should land on error with fallback
-    const fallback = screen.queryByText(/type manually/i)
-    if (fallback) {
-      fireEvent.click(fallback)
-      expect(onClose).toHaveBeenCalled()
-    }
+    const alert = await waitFor(() => screen.getByRole('alert'))
+    expect(alert.textContent.length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByText(/type manually/i))
+    expect(onClose).toHaveBeenCalled()
   })
 })

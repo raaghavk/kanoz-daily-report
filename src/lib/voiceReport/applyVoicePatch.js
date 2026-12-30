@@ -12,8 +12,17 @@ function machineHasTypedHours(m) {
   if (!m) return false
   if (m.from_time || m.to_time) return true
   if (hasTyped(m.total_hours) || hasTyped(m.production_hours)) return true
+  if (hasTyped(m.breakdown_hrs)) return true
   if (m.did_not_run === false) return true
   return false
+}
+
+/** Number 0 is the wizard default (untouched). A typed string "0" is a real value. */
+export function hasTypedPower(value) {
+  if (value == null) return false
+  if (typeof value === 'number') return value !== 0 && !Number.isNaN(value)
+  if (typeof value === 'string') return value.trim() !== ''
+  return true
 }
 
 function fillMachineTimes(row, reportData) {
@@ -52,7 +61,7 @@ export function createVoiceDraft(reportData, parsed) {
       label: 'Power start reading',
       current: current || '',
       proposed: fields.start_power_reading,
-      conflict: hasTyped(current),
+      conflict: hasTypedPower(current),
     })
   }
   if (fields.end_power_reading != null) {
@@ -63,7 +72,7 @@ export function createVoiceDraft(reportData, parsed) {
       label: 'Power end reading',
       current: current || '',
       proposed: fields.end_power_reading,
-      conflict: hasTyped(current),
+      conflict: hasTypedPower(current),
     })
   }
 

@@ -103,4 +103,36 @@ describe('createVoiceDraft / applyVoiceDraft', () => {
     applyVoiceDraft(current, draft)
     expect(current.production).toEqual([])
   })
+
+  it('treats numeric 0 power readings as empty, but typed string 0 as a conflict', () => {
+    const parsed = parseVoiceReport('बिजली मीटर शुरू चार हजार अंत चार हजार पाँच सौ', CTX)
+    const untouched = createVoiceDraft(blankReport(), parsed)
+    expect(untouched.rows.find(r => r.id === 'start_power_reading').conflict).toBe(false)
+    expect(untouched.rows.find(r => r.id === 'start_power_reading').apply).toBe(true)
+
+    const typedZero = blankReport()
+    typedZero.start_power_reading = '0'
+    typedZero.end_power_reading = '0'
+    const draft = createVoiceDraft(typedZero, parsed)
+    expect(draft.rows.find(r => r.id === 'start_power_reading').conflict).toBe(true)
+    expect(draft.rows.find(r => r.id === 'start_power_reading').apply).toBe(false)
+  })
+
+  it('treats a machine with only breakdown hours entered as a conflict', () => {
+    const current = blankReport()
+    current.machines[0] = {
+      ...current.machines[0],
+      did_not_run: true,
+      from_time: '',
+      to_time: '',
+      total_hours: 0,
+      production_hours: 0,
+      breakdown_hrs: 1.5,
+    }
+    const parsed = parseVoiceReport('हैमर मिल 10 घंटे चला', CTX)
+    const draft = createVoiceDraft(current, parsed)
+    const hourRow = draft.rows.find(r => r.kind === 'machine-hours')
+    expect(hourRow.conflict).toBe(true)
+    expect(hourRow.apply).toBe(false)
+  })
 })

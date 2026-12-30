@@ -70,6 +70,20 @@ describe('parseVoiceReport', () => {
     expect(fields.end_power_reading).toBe(4800)
   })
 
+  it('parses Devanagari material name with quantity in any order', () => {
+    const { fields } = parseVoiceReport('भूसा 1200 किलो इस्तेमाल हुआ', CTX)
+    expect(fields.rawMaterials).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'rm-husk', used: 1200 }),
+      ]),
+    )
+  })
+
+  it('parses Devanagari digits with attached किलो', () => {
+    const { fields } = parseVoiceReport('भूसा १२००किलो इस्तेमाल हुआ', CTX)
+    expect(fields.rawMaterials[0].used).toBe(1200)
+  })
+
   it('parses machine time range and a machine issue', () => {
     const text = 'लॉग ईटर 8 से 20 चला। इश्यू है कि ड्रायर खराब हो गया।'
     const { fields } = parseVoiceReport(text, CTX)
@@ -88,12 +102,94 @@ describe('parseVoiceReport', () => {
     expect(fields.diesel[0].hours).toBe(6)
   })
 
+  it('does not steal mill hours for the generator', () => {
+    const text = 'हैमर मिल साढ़े बारह घंटे चला। जेनरेटर ने छह घंटे चला, डीजल चालीस लीटर डाला।'
+    const { fields } = parseVoiceReport(text, CTX)
+    expect(fields.machines.find(m => m.id === 'm-hammer').hours).toBe(12.5)
+    expect(fields.diesel[0].hours).toBe(6)
+    expect(fields.diesel[0].added).toBe(40)
+  })
+
+  it('does not assign mill hours when diesel clause has only litres', () => {
+    const text = 'हैमर मिल आठ घंटे चला। डीजल चालीस लीटर यूज हुआ।'
+    const { fields } = parseVoiceReport(text, CTX)
+    expect(fields.machines[0].hours).toBe(8)
+    expect(fields.diesel[0].used).toBe(40)
+    expect(fields.diesel[0].hours).toBeUndefined()
+  })
+
+  it('binds hours per Devanagari machine in the same clause', () => {
+    const text = 'हैमर मिल आठ घंटे चला और ड्रायर तीन घंटे चला।'
+    const { fields } = parseVoiceReport(text, CTX)
+    expect(fields.machines.find(m => m.id === 'm-hammer').hours).toBe(8)
+    expect(fields.machines.find(m => m.id === 'm-dryer').hours).toBe(3)
+  })
+
+  it('binds per-machine hours without a conjunction', () => {
+    const { fields } = parseVoiceReport('हैमर मिल आठ घंटे ड्रायर तीन घंटे', CTX)
+    expect(fields.machines.find(m => m.id === 'm-hammer').hours).toBe(8)
+    expect(fields.machines.find(m => m.id === 'm-dryer').hours).toBe(3)
+  })
+
+  it('parses quantity before the Devanagari material name', () => {
+    const { fields } = parseVoiceReport('1200 किलो भूसा इस्तेमाल हुआ', CTX)
+    expect(fields.rawMaterials[0].used).toBe(1200)
+  })
+
+  it('does not give generator the mill hours in one unpunctuated sentence', () => {
+    const text = 'हैमर मिल साढ़े बारह घंटे चला जेनरेटर डीजल चालीस लीटर डाला'
+    const { fields } = parseVoiceReport(text, CTX)
+    expect(fields.machines.find(m => m.id === 'm-hammer').hours).toBe(12.5)
+    expect(fields.diesel[0].added).toBe(40)
+    expect(fields.diesel[0].hours).toBeUndefined()
+  })
+
+  it('matches ASR fuzzy machine names like हैमा मिल', () => {
+    const { fields } = parseVoiceReport('हैमा मिल आठ घंटे चला', CTX)
+    expect(fields.machines).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'm-hammer', hours: 8 }),
+      ]),
+    )
+  })
+
+  it('uses word-boundary shift matching — डेढ़ is not shift A', () => {
+    const { fields } = parseVoiceReport('डेढ़ घंटे हैमर मिल चला', CTX)
+    expect(fields.shift).toBeUndefined()
+    expect(fields.machines[0].hours).toBe(1.5)
+  })
+
+  it('does not treat yesterday as day shift', () => {
+    const { fields } = parseVoiceReport('yesterday production 3 ton', CTX)
+    expect(fields.shift).toBeUndefined()
+    expect(fields.production[0].quantity).toBe(3)
+  })
+
+  it('ignores negated breakdown', () => {
+    const { fields } = parseVoiceReport('ब्रेकडाउन नहीं हुआ। हैमर मिल आठ घंटे चला।', CTX)
+    expect(fields.issues).toBeUndefined()
+    expect(fields.machines[0].hours).toBe(8)
+  })
+
+  it('ignores कोई ब्रेकडाउन नहीं and English no breakdown', () => {
+    expect(parseVoiceReport('कोई ब्रेकडाउन नहीं हुआ', CTX).fields.issues).toBeUndefined()
+    expect(parseVoiceReport('no breakdown today', CTX).fields.issues).toBeUndefined()
+    expect(parseVoiceReport('breakdown not happened', CTX).fields.issues).toBeUndefined()
+  })
+
   it('parses digits 12.5 MT production in English', () => {
     const text = 'Day shift. Hammer mill ran 10 hours. Production 12.5 ton pellets.'
     const { fields } = parseVoiceReport(text, CTX)
     expect(fields.shift).toBe('A')
     expect(fields.machines[0].hours).toBe(10)
     expect(fields.production[0].quantity).toBe(12.5)
+  })
+
+  it('parses English number words with units', () => {
+    expect(parseVoiceReport('production fifty five ton', CTX).fields.production[0].quantity).toBe(55)
+    expect(parseVoiceReport('production three ton', CTX).fields.production[0].quantity).toBe(3)
+    expect(parseVoiceReport('husk 1200kg used', CTX).fields.rawMaterials[0].used).toBe(1200)
+    expect(parseVoiceReport('production 50ton', CTX).fields.production[0].quantity).toBe(50)
   })
 
   it('leaves unmatched fields empty — does not invent production', () => {
