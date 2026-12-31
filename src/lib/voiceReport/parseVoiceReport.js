@@ -183,10 +183,6 @@ function findToken(tokens, pred) {
   return -1
 }
 
-function hasPhrase(tokens, phrase) {
-  return findGappedPhraseIndex(tokens, phrase) >= 0
-}
-
 /** Match a phrase with optional filler tokens (की/का/वाली/of) between words. Whole tokens only. */
 function findGappedPhraseIndex(tokens, phrase, from = 0, to = tokens.length - 1) {
   const hits = findAllGappedPhrases(tokens, phrase, from, to)

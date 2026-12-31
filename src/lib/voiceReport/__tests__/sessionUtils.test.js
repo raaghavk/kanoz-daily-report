@@ -43,12 +43,12 @@ describe('sessionUtils', () => {
 
   it('does not emit unhandled rejection when a waiter is never awaited', async () => {
     const rejections = []
-    const onUnhandled = (reason) => { rejections.push(reason) }
-    process.on('unhandledRejection', onUnhandled)
+    const onUnhandled = (ev) => { rejections.push(ev.reason); ev.preventDefault() }
+    window.addEventListener('unhandledrejection', onUnhandled)
     const w = createWaiter(5000)
     w.reject(new Error('orphaned stopped waiter'))
     await new Promise(r => setTimeout(r, 20))
-    process.off('unhandledRejection', onUnhandled)
+    window.removeEventListener('unhandledrejection', onUnhandled)
     expect(rejections).toEqual([])
   })
 })

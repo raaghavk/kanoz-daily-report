@@ -120,8 +120,8 @@ describe('TinyAsrSession robustness', () => {
     const order = []
     stubMedia(order)
     const rejections = []
-    const onUnhandled = (reason) => { rejections.push(reason) }
-    process.on('unhandledRejection', onUnhandled)
+    const onUnhandled = (ev) => { rejections.push(ev.reason); ev.preventDefault() }
+    window.addEventListener('unhandledrejection', onUnhandled)
     const { TinyAsrSession } = await import('../tinyasrClient')
     const session = new TinyAsrSession({ onStatus: () => {}, onTranscript: () => {}, onError: () => {} })
     await session.startListening()
@@ -129,7 +129,7 @@ describe('TinyAsrSession robustness', () => {
     await session.stopListening()
     session._failWaiters(new Error('late worker error'))
     await new Promise(r => setTimeout(r, 20))
-    process.off('unhandledRejection', onUnhandled)
+    window.removeEventListener('unhandledrejection', onUnhandled)
     expect(rejections).toEqual([])
     session.dispose()
   })
