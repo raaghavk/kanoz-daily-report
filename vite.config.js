@@ -20,6 +20,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globIgnores: ['**/VoiceReport*', '**/tinyasr*', '**/voiceReport*'],
         importScripts: ['/sw-push.js'],
         runtimeCaching: [
           {
@@ -44,6 +45,14 @@ export default defineConfig({
             options: {
               cacheName: 'image-cache',
               expiration: { maxEntries: 60, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            },
+          },
+          {
+            urlPattern: ({ url }) => /\/assets\/(?:VoiceReport|tinyasr)/i.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'kanoz-tinyasr-v1',
+              expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 30 },
             },
           },
         ],
