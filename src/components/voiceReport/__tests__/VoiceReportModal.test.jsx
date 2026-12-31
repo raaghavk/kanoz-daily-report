@@ -2,12 +2,23 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import VoiceReportModal from '../VoiceReportModal'
 
+const sessionImpl = {
+  startListening: async () => { throw new Error('not in test') },
+  stopListening: async () => '',
+  dispose() {},
+}
+
 vi.mock('../../../lib/voiceReport/tinyasrClient', () => ({
   TinyAsrSession: class {
-    async startListening() { throw new Error('not in test') }
-    async stopListening() { return '' }
-    dispose() {}
+    constructor(hooks) { this.hooks = hooks }
+    async startListening() { return sessionImpl.startListening(this.hooks) }
+    async stopListening() { return sessionImpl.stopListening() }
+    dispose() { sessionImpl.dispose() }
   },
+}))
+
+vi.mock('../../../lib/voiceReport/voiceAppCache', () => ({
+  precacheVoiceAppChunks: vi.fn(async () => ({ cached: 0, skipped: true })),
 }))
 
 const report = {
@@ -21,7 +32,11 @@ const report = {
 }
 
 describe('VoiceReportModal', () => {
-  afterEach(() => vi.clearAllMocks())
+  afterEach(() => {
+    vi.clearAllMocks()
+    sessionImpl.startListening = async () => { throw new Error('not in test') }
+    sessionImpl.stopListening = async () => ''
+  })
 
   it('shows idle Hindi prompt and a start button', () => {
     render(
@@ -47,5 +62,21 @@ describe('VoiceReportModal', () => {
     expect(alert.textContent.length).toBeGreaterThan(0)
     fireEvent.click(screen.getByText(/type manually/i))
     expect(onClose).toHaveBeenCalled()
+  })
+
+  it('keeps the error screen if a throttled status tick arrives late', async () => {
+    sessionImpl.startListening = async (hooks) => {
+      hooks.onStatus({ phase: 'downloading', label: 'Downloading…', loaded: 1, total: 10 })
+      throw new Error('engine failed')
+    }
+    render(
+      <VoiceReportModal reportData={report} routes={[]} onApply={() => {}} onClose={() => {}} />,
+    )
+    fireEvent.click(screen.getByLabelText(/start listening/i))
+    const alert = await waitFor(() => screen.getByRole('alert'))
+    expect(alert).toHaveTextContent(/engine failed|not in test|Voice error|manually/i)
+    await new Promise(r => setTimeout(r, 280))
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText(/Downloading/i)).not.toBeInTheDocument()
   })
 })

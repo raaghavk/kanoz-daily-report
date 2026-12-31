@@ -118,6 +118,16 @@ describe('createVoiceDraft / applyVoiceDraft', () => {
     expect(draft.rows.find(r => r.id === 'start_power_reading').apply).toBe(false)
   })
 
+  it('treats numeric 0 production as a conflict, not an empty default', () => {
+    const current = blankReport()
+    current.production = [{ id: 1, machine_id: 'm-hammer', quantity: 0, mix_usages: [] }]
+    const parsed = parseVoiceReport('उत्पादन 12.5 टन', CTX)
+    const draft = createVoiceDraft(current, parsed)
+    const prodRow = draft.rows.find(r => r.kind === 'production')
+    expect(prodRow.conflict).toBe(true)
+    expect(prodRow.apply).toBe(false)
+  })
+
   it('treats a machine with only breakdown hours entered as a conflict', () => {
     const current = blankReport()
     current.machines[0] = {

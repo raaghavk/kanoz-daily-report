@@ -4,6 +4,7 @@ import { getVoiceSupportError } from '../../lib/voiceReport/support'
 import { parseVoiceReport } from '../../lib/voiceReport/parseVoiceReport'
 import { createVoiceDraft, applyVoiceDraft } from '../../lib/voiceReport/applyVoicePatch'
 import { throttle, formatListenClock, MAX_LISTEN_MS } from '../../lib/voiceReport/sessionUtils'
+import { precacheVoiceAppChunks } from '../../lib/voiceReport/voiceAppCache'
 
 function formatProposed(row) {
   const v = row.proposed
@@ -57,11 +58,15 @@ export default function VoiceReportModal({ reportData, routes, onApply, onClose 
   const statusThrottle = useRef(null)
   const textThrottle = useRef(null)
 
+  function cancelThrottles() {
+    statusThrottle.current?.cancel?.()
+    textThrottle.current?.cancel?.()
+  }
+
   useEffect(() => {
     return () => {
       sessionRef.current?.dispose()
-      statusThrottle.current?.cancel?.()
-      textThrottle.current?.cancel?.()
+      cancelThrottles()
     }
   }, [])
 
@@ -120,13 +125,16 @@ export default function VoiceReportModal({ reportData, routes, onApply, onClose 
         },
         onTranscript: (text) => textThrottle.current?.(text),
         onError: (err) => {
+          cancelThrottles()
           setErrorMsg(err.message || 'Voice error')
           setPhase('error')
         },
       })
       sessionRef.current = session
       await session.startListening()
+      precacheVoiceAppChunks(import.meta.url).catch(() => {})
     } catch (err) {
+      cancelThrottles()
       setErrorMsg(err.message || 'Could not start voice input. Type the report manually.')
       setPhase('error')
     }
@@ -140,6 +148,7 @@ export default function VoiceReportModal({ reportData, routes, onApply, onClose 
       const text = (await sessionRef.current?.stopListening()) || liveText
       setTranscript(text)
       if (!text.trim()) {
+        cancelThrottles()
         setErrorMsg('No speech detected. Try again, or type the report manually.')
         setPhase('error')
         return
@@ -147,6 +156,7 @@ export default function VoiceReportModal({ reportData, routes, onApply, onClose 
       setDraft(parseIntoDraft(text))
       setPhase('review')
     } catch (err) {
+      cancelThrottles()
       setErrorMsg(err.message || 'Could not transcribe. Type the report manually.')
       setPhase('error')
     }

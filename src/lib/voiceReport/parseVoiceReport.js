@@ -22,13 +22,23 @@ const UNIT_WORDS = {
 
 const CLAUSE_BREAKS = new Set(['.', '।', '!', '?', ';', 'और', 'and', 'तथा', 'फिर', 'then'])
 
+const SHIFT_FILLERS = new Set([
+  'की', 'का', 'के', 'वाली', 'वाले', 'वाला',
+  'ki', 'ka', 'ke', 'wali', 'wala', 'wale',
+  'of', 'the',
+])
 const SHIFT_A_PHRASES = [
-  ['दिन', 'शिफ्ट'], ['day', 'shift'], ['morning'], ['morning', 'shift'],
-  ['a', 'shift'], ['shift', 'a'], ['डेशिफ्ट'], ['एशिफ्ट'],
+  ['दिन', 'शिफ्ट'], ['डे', 'शिफ्ट'], ['day', 'shift'],
+  ['morning', 'shift'], ['morning'],
+  ['a', 'shift'], ['shift', 'a'],
+  ['ए', 'शिफ्ट'], ['एशिफ्ट'], ['डेशिफ्ट'],
 ]
 const SHIFT_B_PHRASES = [
-  ['रात'], ['रात', 'शिफ्ट'], ['night'], ['night', 'shift'], ['नाइट'],
-  ['नाइटशिफ्ट'], ['बीशिफ्ट'], ['b', 'shift'], ['shift', 'b'],
+  ['रात', 'शिफ्ट'], ['रात'],
+  ['night', 'shift'], ['night'],
+  ['नाइट', 'शिफ्ट'], ['नाइट'], ['नाइटशिफ्ट'],
+  ['b', 'shift'], ['shift', 'b'],
+  ['बी', 'शिफ्ट'], ['बीशिफ्ट'],
 ]
 
 const ISSUE_TYPES = [
@@ -174,12 +184,60 @@ function findToken(tokens, pred) {
 }
 
 function hasPhrase(tokens, phrase) {
-  if (!phrase.length) return false
-  const want = phrase.map(normalizeToken)
-  for (let i = 0; i <= tokens.length - want.length; i++) {
-    if (want.every((p, j) => normalizeToken(tokens[i + j]) === p)) return true
+  return findGappedPhraseIndex(tokens, phrase) >= 0
+}
+
+/** Match a phrase with optional filler tokens (की/का/वाली/of) between words. Whole tokens only. */
+function findGappedPhraseIndex(tokens, phrase, from = 0, to = tokens.length - 1) {
+  const hits = findAllGappedPhrases(tokens, phrase, from, to)
+  return hits.length ? hits[0] : -1
+}
+
+function findAllGappedPhrases(tokens, phrase, from = 0, to = tokens.length - 1) {
+  const want = phrase.map(normalizeToken).filter(Boolean)
+  if (!want.length) return []
+  const hi = Math.min(to, tokens.length - 1)
+  const hits = []
+  for (let i = Math.max(0, from); i <= hi; i++) {
+    if (normalizeToken(tokens[i]) !== want[0]) continue
+    if (want.length === 1) {
+      hits.push(i)
+      continue
+    }
+    let wi = 1
+    let j = i + 1
+    let skipped = 0
+    while (wi < want.length && j <= hi) {
+      const t = normalizeToken(tokens[j])
+      if (t === want[wi]) {
+        wi += 1
+        j += 1
+        skipped = 0
+        continue
+      }
+      if (SHIFT_FILLERS.has(t) && skipped < 3) {
+        j += 1
+        skipped += 1
+        continue
+      }
+      break
+    }
+    if (wi === want.length) hits.push(i)
   }
-  return false
+  return hits
+}
+
+function lastShiftMention(tokens) {
+  const mentions = []
+  for (const p of SHIFT_A_PHRASES) {
+    for (const idx of findAllGappedPhrases(tokens, p)) mentions.push({ idx, shift: 'A', len: p.length })
+  }
+  for (const p of SHIFT_B_PHRASES) {
+    for (const idx of findAllGappedPhrases(tokens, p)) mentions.push({ idx, shift: 'B', len: p.length })
+  }
+  if (!mentions.length) return undefined
+  mentions.sort((a, b) => a.idx - b.idx || a.len - b.len)
+  return mentions[mentions.length - 1].shift
 }
 
 function phraseToTokens(s) {
@@ -223,8 +281,7 @@ function matchCatalog(tokens, items, getName, extraKeys = () => []) {
 }
 
 function nearbyNegation(tokens, idx) {
-  const lo = Math.max(0, idx - 3)
-  const hi = Math.min(tokens.length - 1, idx + 4)
+  const [lo, hi] = clauseRange(tokens, idx)
   for (let i = lo; i <= hi; i++) {
     const t = normalizeToken(tokens[i])
     if (NEGATION.has(t)) return true
@@ -328,9 +385,9 @@ export function parseVoiceReport(transcript, context = {}) {
   const qtys = quantities(tokens)
   const hay = blob(text)
 
-  // --- shift (token / phrase, not substring) ---
-  if (SHIFT_B_PHRASES.some(p => hasPhrase(tokens, p))) fields.shift = 'B'
-  else if (SHIFT_A_PHRASES.some(p => hasPhrase(tokens, p))) fields.shift = 'A'
+  // --- shift (token / phrase, not substring; last mention wins) ---
+  const shift = lastShiftMention(tokens)
+  if (shift) fields.shift = shift
 
   // --- power meter ---
   const START_POWER_KEYS = new Set(['शुरू', 'start', 'opening', 'शुरुआत', 'शुरु'])
@@ -506,30 +563,42 @@ export function parseVoiceReport(transcript, context = {}) {
     }
   }
 
-  // --- issues (skip negated clauses) ---
-  const issueTalk = /इश्यू|issue|समस्या|प्रॉब्लम|problem|खराब|ब्रेकडाउन|breakdown/.test(hay)
+  // --- issues (negation scoped to its own clause) ---
+  const issueTalk = /इश्यू|issue|समस्या|प्रॉब्लम|problem|खराब|ब्रेकडाउन|breakdown|बंद/.test(hay)
   if (issueTalk) {
     const triggerIdx = findToken(tokens, (t, i, ts) => {
-      const w = `${t} ${normalizeToken(ts[i + 1])}`
-      return /इश्यू|issue|समस्या|प्रॉब्लम|problem|खराब|ब्रेकडाउन|breakdown/.test(w)
+      if (isClauseBreak(ts[i]) || !t) return false
+      return /इश्यू|issue|समस्या|प्रॉब्लम|problem|खराब|ब्रेकडाउन|breakdown|बंद/.test(t)
         && !nearbyNegation(ts, i)
     })
     if (triggerIdx >= 0) {
+      const [clo, chi] = clauseRange(tokens, triggerIdx)
       let type = 'Other'
       for (const it of ISSUE_TYPES) {
-        const keys = it.keys.flatMap(k => phraseToTokens(k))
-        if (hasPhrase(tokens, keys) || it.keys.some(k => hasPhrase(tokens, phraseToTokens(k)))) {
-          const kIdx = mentionIndex(tokens, it.keys.map(phraseToTokens))
-          if (kIdx >= 0 && nearbyNegation(tokens, kIdx) && it.type === 'Machine') continue
+        let hit = -1
+        for (const k of it.keys) {
+          const idx = findGappedPhraseIndex(tokens, phraseToTokens(k), clo, chi)
+          if (idx >= 0) { hit = idx; break }
+        }
+        if (hit >= 0 && !nearbyNegation(tokens, hit)) {
           type = it.type
           break
         }
       }
       let severity = 'medium'
       for (const s of SEVERITY) {
-        if (s.keys.some(k => hasPhrase(tokens, phraseToTokens(k)))) { severity = s.severity; break }
+        if (s.keys.some(k => findGappedPhraseIndex(tokens, phraseToTokens(k), clo, chi) >= 0)) {
+          severity = s.severity
+          break
+        }
       }
-      const machine = machineHits[0]?.item
+      const clauseMachine = machineHits.find(h => h.index >= clo && h.index <= chi)
+        || machineHits.find(h => Math.abs(h.index - triggerIdx) <= 5)
+      const clauseHay = tokens.slice(clo, chi + 1).map(normalizeToken).join(' ')
+      if (clauseMachine && /खराब|बंद|ब्रेकडाउन|breakdown|मशीन|machine/.test(clauseHay)) {
+        type = 'Machine'
+      }
+      const machine = clauseMachine?.item
       fields.issues = [{
         type,
         severity,

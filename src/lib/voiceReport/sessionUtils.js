@@ -23,11 +23,28 @@ export function combineDownloadProgress(byUrl) {
 export function createWaiter(ms = 120000) {
   let resolve
   let reject
+  let settled = false
   const promise = new Promise((res, rej) => {
-    const t = setTimeout(() => rej(new Error('Speech engine timed out')), ms)
-    resolve = (v) => { clearTimeout(t); res(v) }
-    reject = (e) => { clearTimeout(t); rej(e) }
+    const t = setTimeout(() => {
+      if (settled) return
+      settled = true
+      rej(new Error('Speech engine timed out'))
+    }, ms)
+    resolve = (v) => {
+      if (settled) return
+      settled = true
+      clearTimeout(t)
+      res(v)
+    }
+    reject = (e) => {
+      if (settled) return
+      settled = true
+      clearTimeout(t)
+      rej(e)
+    }
   })
+  // Always handle so a waiter that is never awaited cannot throw unhandled.
+  promise.catch(() => {})
   return { promise, resolve, reject }
 }
 

@@ -40,6 +40,17 @@ describe('sessionUtils', () => {
     await expect(pending).rejects.toThrow('worker boom')
     expect(waiters.ready).toBeUndefined()
   })
+
+  it('does not emit unhandled rejection when a waiter is never awaited', async () => {
+    const rejections = []
+    const onUnhandled = (reason) => { rejections.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    const w = createWaiter(5000)
+    w.reject(new Error('orphaned stopped waiter'))
+    await new Promise(r => setTimeout(r, 20))
+    process.off('unhandledRejection', onUnhandled)
+    expect(rejections).toEqual([])
+  })
 })
 
 describe('throttle', () => {
@@ -54,5 +65,15 @@ describe('throttle', () => {
     vi.advanceTimersByTime(200)
     expect(fn.mock.calls.length).toBeLessThanOrEqual(2)
     expect(fn.mock.calls.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('cancel drops a pending trailing call', () => {
+    const fn = vi.fn()
+    const t = throttle(fn, 200)
+    t(1)
+    t(2)
+    t.cancel()
+    vi.advanceTimersByTime(500)
+    expect(fn).toHaveBeenCalledTimes(1)
   })
 })

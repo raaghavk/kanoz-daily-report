@@ -21,6 +21,9 @@ class FakeWorker {
     queueMicrotask(() => {
       if (msg?.type === 'init') this.onmessage?.({ data: { type: 'ready' } })
       if (msg?.type === 'model') this.onmessage?.({ data: { type: 'loaded' } })
+      if (msg?.type === 'stop') this.onmessage?.({ data: { type: 'stopped' } })
+      if (msg?.type === 'file') this.onmessage?.({ data: { type: 'filedone', words: [] } })
+      if (msg?.type === 'error') this.onerror?.(new Error(msg.text || 'worker'))
     })
   }
   terminate() {}
@@ -111,5 +114,23 @@ describe('TinyAsrSession robustness', () => {
     const { openMic } = await import('../tinyasrClient')
     await expect(openMic(() => {})).rejects.toThrow('worklet fail')
     expect(stop).toHaveBeenCalled()
+  })
+
+  it('awaits the stopped waiter so stop does not leave an unhandled rejection', async () => {
+    const order = []
+    stubMedia(order)
+    const rejections = []
+    const onUnhandled = (reason) => { rejections.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    const { TinyAsrSession } = await import('../tinyasrClient')
+    const session = new TinyAsrSession({ onStatus: () => {}, onTranscript: () => {}, onError: () => {} })
+    await session.startListening()
+    session.pcm.push(new Float32Array(2000))
+    await session.stopListening()
+    session._failWaiters(new Error('late worker error'))
+    await new Promise(r => setTimeout(r, 20))
+    process.off('unhandledRejection', onUnhandled)
+    expect(rejections).toEqual([])
+    session.dispose()
   })
 })

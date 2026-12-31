@@ -8,6 +8,14 @@ function hasTyped(value) {
   return true
 }
 
+/** Any finite number counts, including 0 — for fields whose wizard default is empty, not 0. */
+function hasEnteredAmount(value) {
+  if (value == null) return false
+  if (typeof value === 'string') return value.trim() !== ''
+  if (typeof value === 'number') return !Number.isNaN(value)
+  return true
+}
+
 function machineHasTypedHours(m) {
   if (!m) return false
   if (m.from_time || m.to_time) return true
@@ -115,15 +123,15 @@ export function createVoiceDraft(reportData, parsed) {
   for (const p of fields.production || []) {
     if (p.quantity == null) continue
     const existing = (reportData.production || []).find(x =>
-      (p.machine_id && x.machine_id === p.machine_id) || hasTyped(x.quantity),
+      (p.machine_id && x.machine_id === p.machine_id) || hasEnteredAmount(x.quantity),
     )
     push({
       id: `production:${p.machine_id || 'any'}`,
       group: 'Production',
       label: p.machine_name ? `${p.machine_name} production (MT)` : 'Production (MT)',
-      current: existing?.quantity || '',
+      current: existing?.quantity === 0 || existing?.quantity ? existing.quantity : '',
       proposed: { quantity: p.quantity, machine_id: p.machine_id },
-      conflict: hasTyped(existing?.quantity),
+      conflict: hasEnteredAmount(existing?.quantity),
       kind: 'production',
     })
   }

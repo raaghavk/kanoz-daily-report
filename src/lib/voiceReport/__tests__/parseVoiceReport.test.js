@@ -165,10 +165,29 @@ describe('parseVoiceReport', () => {
     expect(fields.production[0].quantity).toBe(3)
   })
 
+  it('parses दिन की शिफ्ट, डे शिफ्ट, A shift, and ए शिफ्ट as shift A', () => {
+    expect(parseVoiceReport('दिन की शिफ्ट', CTX).fields.shift).toBe('A')
+    expect(parseVoiceReport('डे शिफ्ट', CTX).fields.shift).toBe('A')
+    expect(parseVoiceReport('A shift', CTX).fields.shift).toBe('A')
+    expect(parseVoiceReport('ए शिफ्ट', CTX).fields.shift).toBe('A')
+  })
+
+  it('lets a later day phrase override an earlier night one', () => {
+    expect(parseVoiceReport('रात शिफ्ट फिर दिन की शिफ्ट', CTX).fields.shift).toBe('A')
+    expect(parseVoiceReport('दिन की शिफ्ट फिर रात शिफ्ट', CTX).fields.shift).toBe('B')
+  })
+
   it('ignores negated breakdown', () => {
     const { fields } = parseVoiceReport('ब्रेकडाउन नहीं हुआ। हैमर मिल आठ घंटे चला।', CTX)
     expect(fields.issues).toBeUndefined()
     expect(fields.machines[0].hours).toBe(8)
+  })
+
+  it('scopes negation to its clause and attaches the machine on खराब', () => {
+    const { fields } = parseVoiceReport('ब्रेकडाउन नहीं हुआ। ड्रायर खराब हो गया।', CTX)
+    expect(fields.issues).toHaveLength(1)
+    expect(fields.issues[0].type).toBe('Machine')
+    expect(fields.issues[0].machine_id).toBe('m-dryer')
   })
 
   it('ignores कोई ब्रेकडाउन नहीं and English no breakdown', () => {

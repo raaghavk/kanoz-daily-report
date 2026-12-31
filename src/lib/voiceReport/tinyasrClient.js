@@ -13,6 +13,7 @@ import {
   MIC_AUDIO_CONSTRAINTS, MAX_LISTEN_MS,
   combineDownloadProgress, createWaiter, rejectAllWaiters, stopStream,
 } from './sessionUtils'
+import { precacheVoiceAppChunks } from './voiceAppCache'
 
 function wordsToText(words) {
   if (!Array.isArray(words)) return ''
@@ -202,6 +203,7 @@ export class TinyAsrSession {
     this.worker.postMessage({ type: 'model', file: MODEL_FILE, buf: modelBuf }, [modelBuf])
     await wait('loaded')
     this.modelLoaded = true
+    precacheVoiceAppChunks().catch(() => {})
   }
 
   async startListening() {
@@ -247,12 +249,14 @@ export class TinyAsrSession {
 
     const fileWaiter = createWaiter(180000)
     this._waiters.filedone = fileWaiter
-    this._waiters.stopped = createWaiter(180000)
-    const filePromise = fileWaiter.promise
+    const stoppedWaiter = createWaiter(180000)
+    this._waiters.stopped = stoppedWaiter
+    const stopped = stoppedWaiter.promise.catch(() => null)
     this.worker.postMessage({ type: 'stop' })
     if (n > 1600) {
       this.worker.postMessage({ type: 'file', file: MODEL_FILE, lang: MODEL_LANG, x }, [x.buffer])
-      const done = await filePromise
+      const done = await fileWaiter.promise
+      await stopped
       const text = wordsToText(done.words) || this.committed
       this.committed = text
       this.partial = ''
@@ -260,6 +264,7 @@ export class TinyAsrSession {
       this.onStatus({ phase: 'done', label: 'Done' })
       return text
     }
+    await stopped
     this.onStatus({ phase: 'done', label: 'Done' })
     return this.committed
   }
